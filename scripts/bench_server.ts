@@ -6,7 +6,7 @@ import { dirname, join, resolve } from "node:path";
 const SCRIPT_DIR = dirname(resolve(import.meta.path));
 const RUST_DIR = resolve(SCRIPT_DIR, "..");
 const CEP_BIN = join(RUST_DIR, "target", "release", "cep");
-const PATHS = ["/cep/01001001", "/cep/50100001", "/cep/86130387", "/exists/01001001"];
+const PATHS = ["/cep/01001001", "/cep/50100000", "/cep/86130386", "/exists/01001001"];
 
 function median(values: number[]): number {
   const s = [...values].sort((a, b) => a - b);

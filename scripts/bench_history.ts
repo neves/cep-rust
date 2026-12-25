@@ -9,7 +9,7 @@ const NOOP_SRC = join(RUST_DIR, "examples", "noop.rs");
 const NOOP_BIN = join(RUST_DIR, "target", "release", "noop");
 const CEP_BIN = join(RUST_DIR, "target", "release", "cep");
 const HISTORY_PATH = join(RUST_DIR, "bench_history.jsonl");
-const DEFAULT_CEPS = ["01001001", "50100001", "86130387"];
+const DEFAULT_CEPS = ["01001001", "50100000", "86130386"];
 
 interface Metrics {
   median_ms: number;

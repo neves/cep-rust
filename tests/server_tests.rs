@@ -88,16 +88,16 @@ fn host_port_and_serve_config_parsing() {
 fn batch_input_formats() {
     assert_eq!(parse_batch_input("   "), Vec::<String>::new());
     assert_eq!(
-        parse_batch_input("01001001,86130387"),
-        s(&["01001001", "86130387"])
+        parse_batch_input("01001001,86130386"),
+        s(&["01001001", "86130386"])
     );
     assert_eq!(
-        parse_batch_input("[\"01001001\", \"86130387\"]"),
-        s(&["01001001", "86130387"])
+        parse_batch_input("[\"01001001\", \"86130386\"]"),
+        s(&["01001001", "86130386"])
     );
     assert_eq!(
-        parse_batch_input("01001001\n50100001\t86130387"),
-        s(&["01001001", "50100001", "86130387"])
+        parse_batch_input("01001001\n50100000\t86130386"),
+        s(&["01001001", "50100000", "86130386"])
     );
 }
 
@@ -304,7 +304,7 @@ fn check_batch_lookups(addr: std::net::SocketAddr) {
     );
     assert_eq!(st, 400);
 
-    let post_body = "[\"01001001\",\"86130387\"]";
+    let post_body = "[\"01001001\",\"86130386\"]";
     let (st, body) = http_req(
         addr,
         &format!(

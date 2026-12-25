@@ -53,14 +53,18 @@ fn read_records(bytes: &[u8]) -> BTreeMap<usize, Record> {
             let mut row_index = usize::try_from(number(4)).expect("first row");
             let rows: Vec<Vec<Option<String>>> =
                 serde_json::from_slice(&unzip(&bytes[offset..offset + size])).expect("CEP3 rows");
-            let mut cep = prefix * 10_000;
+            // CEP3 counts the first delta from one before the prefix range.
+            // Accumulate one-based offsets to avoid underflow for prefix zero.
+            let mut position = 0;
             let mut delta = 0;
             // CEP3 encodes deltas as hexadecimal digits with a continuation bit.
             for byte in group[5].as_str().expect("encoded deltas").bytes() {
                 let digit = usize::from(byte - 35);
                 delta = delta * 16 + (digit & 15);
                 if digit < 16 {
-                    cep += delta;
+                    position += delta;
+                    assert!((1..=10_000).contains(&position), "CEP outside prefix");
+                    let cep = prefix * 10_000 + (position - 1);
                     delta = 0;
                     let row = &rows[row_index];
                     row_index += 1;

@@ -115,13 +115,14 @@ fn parse_and_quote_and_format_edges() {
 
 #[test]
 fn exists_and_name_and_row_boundaries() {
+    assert!(cep_exists(1_001_000));
     assert!(cep_exists(1_001_001));
-    assert!(cep_exists(50_100_001));
-    assert!(cep_exists(86_130_387));
-    assert!(cep_exists(99_990_972));
+    assert!(cep_exists(50_100_000));
+    assert!(cep_exists(86_130_386));
+    assert!(cep_exists(99_990_971));
 
     assert!(!cep_exists(0));
-    assert!(!cep_exists(1_001_000));
+    assert!(!cep_exists(1_001_002));
     assert!(!cep_exists(99_999_999));
     assert!(!cep_exists(150_000_000));
 
@@ -136,8 +137,8 @@ fn exists_and_name_and_row_boundaries() {
 
     let mut cache = None;
     assert!(lookup_row(1_001_001, &mut cache).is_some());
-    assert!(lookup_row(1_001_002, &mut cache).is_some());
-    assert_eq!(lookup_row(1_001_000, &mut cache), None);
+    assert!(lookup_row(1_001_000, &mut cache).is_some());
+    assert_eq!(lookup_row(1_001_002, &mut cache), None);
     assert_eq!(lookup_row(99_999_999, &mut cache), None);
 }
 
@@ -172,7 +173,7 @@ fn cli_modes_and_errors() {
     assert_eq!(out, "");
     assert_eq!(err, "CEP deve ter oito dígitos (hífen opcional)\n");
 
-    let (rc, out, err) = cli("/usr/local/bin/cep-exists", &["01001001", "86130387"]);
+    let (rc, out, err) = cli("/usr/local/bin/cep-exists", &["01001001", "86130386"]);
     assert_eq!(rc, 0);
     assert_eq!(out, "");
     assert_eq!(err, "");
@@ -184,18 +185,19 @@ fn cli_modes_and_errors() {
 
     let (rc, out, err) = cli(
         "cep",
-        &["01001001", "01001-002", "99999999", "123", "86130387"],
+        &["01001001", "01001-000", "99999999", "123", "86130386"],
     );
     assert_eq!(rc, 1);
     assert_eq!(err, "");
     let lines: Vec<&str> = out.lines().collect();
     assert_eq!(lines.len(), 5);
     assert!(lines[0].contains("\"Praça da Sé\""));
+    assert!(lines[1].contains("\"Praça da Sé\""));
     assert_eq!(lines[2], format_null("99999999"));
     assert_eq!(lines[3], format_null("123"));
     assert!(lines[4].contains("\"logradouro\":null,\"bairro\":null"));
 
-    let (rc, out, err) = cli("cep", &["01001001", "50100001"]);
+    let (rc, out, err) = cli("cep", &["01001001", "50100000"]);
     assert_eq!(rc, 0);
     assert_eq!(out.lines().count(), 2);
     assert_eq!(err, "");
@@ -295,7 +297,7 @@ fn real_binary_smoke_and_stdin() {
     assert_eq!(String::from_utf8(exists.stdout).unwrap(), "99999999\n");
 
     let lookup = Command::new(exe)
-        .args(["01001001", "86130387"])
+        .args(["01001001", "86130386"])
         .output()
         .unwrap();
     assert_eq!(lookup.status.code(), Some(0));
@@ -312,7 +314,7 @@ fn real_binary_smoke_and_stdin() {
         .stdin
         .as_mut()
         .unwrap()
-        .write_all(b"01001001\n\n86130387\n")
+        .write_all(b"01001001\n\n86130386\n")
         .unwrap();
     let out = child.wait_with_output().unwrap();
     assert_eq!(out.status.code(), Some(0));
