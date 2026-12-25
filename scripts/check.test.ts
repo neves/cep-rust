@@ -32,16 +32,15 @@ test("shared inputs invalidate both test configurations", () => {
     "src/main.rs",
     "crates/cep-core/src/lookup.rs",
     "tests/fixtures/new.tsv",
-    "data/rows.zst",
-    "data/rows.zst:mtime",
+    "data/cep.bin",
     "Cargo.lock",
   ]) {
     const changed = affected(path);
     expect(changed).toContain("cli");
     expect(changed).toContain("coverage");
   }
-  expect(affected("data/rows.zst")).toContain("data");
-  expect(affected("scripts/generate_bitmap.ts")).toEqual(["data"]);
+  expect(affected("data/cep.bin")).toContain("data");
+  expect(affected("tests/data_integrity.rs")).toContain("data");
   expect(affected("deny.toml")).toEqual(["security"]);
 });
 

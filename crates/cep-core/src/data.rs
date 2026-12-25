@@ -1,9 +1,24 @@
-pub static BITMAP: &[u8] = include_bytes!("../../../data/bitmap.bin");
-pub static CITIES: &[u8] = include_bytes!("../../../data/cities.zst");
-pub static NAMES: &[u8] = include_bytes!("../../../data/names.zst");
-pub static NAMES_INDEX: &[u8] = include_bytes!("../../../data/names.idx");
-pub static ROWS: &[u8] = include_bytes!("../../../data/rows.zst");
-pub static ROW_INDEX: &[u8] = include_bytes!("../../../data/rows.idx");
+// build.rs validates the header, section boundaries and CRC before compilation.
+const PACKAGE: &[u8] = include_bytes!("../../../data/cep.bin");
+
+const fn field(i: usize) -> usize {
+    u32::from_le_bytes([PACKAGE[i], PACKAGE[i + 1], PACKAGE[i + 2], PACKAGE[i + 3]]) as usize
+}
+
+const fn section(index: usize) -> &'static [u8] {
+    let offset = 16 + index * 4;
+    let start = field(offset);
+    let end = field(offset + 4);
+    PACKAGE.split_at(start).1.split_at(end - start).0
+}
+
+pub const CEP_COUNT: usize = field(8);
+pub static BITMAP: &[u8] = section(0);
+pub static CITIES: &[u8] = section(1);
+pub static NAMES_INDEX: &[u8] = section(2);
+pub static NAMES: &[u8] = section(3);
+pub static ROW_INDEX: &[u8] = section(4);
+pub static ROWS: &[u8] = section(5);
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const DB_UPDATED_AT: &str = env!("DB_UPDATED_AT");

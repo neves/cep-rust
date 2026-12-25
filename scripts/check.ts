@@ -70,25 +70,12 @@ async function snapshot(tools: string) {
     )
     .sort()
     .map((k) => [k, env[k]]);
-  const archive = env.CEP3_PATH;
-  let archiveHash;
-  if (archive) {
-    const digest = new Bun.CryptoHasher("sha256");
-    for await (const chunk of Bun.file(archive).stream()) digest.update(chunk);
-    archiveHash = digest.digest("hex");
-  }
-  // build.rs embeds the row file timestamp in API responses.
-  files.set(
-    "data/rows.zst:mtime",
-    String(Bun.file("data/rows.zst").lastModified),
-  );
-  return keysFor(files, [tools, config], archiveHash);
+  return keysFor(files, [tools, config]);
 }
 
 export function keysFor(
   files: Map<string, string>,
   context: unknown,
-  archiveHash?: string,
 ) {
   const base = [
     context,
@@ -127,9 +114,8 @@ export function keysFor(
       manifests,
       data,
       group(
-        /^(crates\/cep-core|examples)\/|^scripts\/(generate_bitmap\.ts|check-data\.sh)$/,
+        /^crates\/cep-core\/|^tests\/data_integrity\.rs$|^scripts\/check-data\.sh$/,
       ),
-      archiveHash,
     ),
     security: key(
       manifests,

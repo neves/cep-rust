@@ -40,7 +40,7 @@ description = "Audit vulnerabilities, dependency sources, licenses and unused cr
 run = "./scripts/check-security.sh"
 
 [tasks.check-data]
-description = "Validate embedded indexes and reproduce generated data"
+description = "Validate embedded indexes, records and bitmap"
 run = "./scripts/check-data.sh"
 
 [tasks.check-perf]

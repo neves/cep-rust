@@ -1,5 +1,4 @@
 use std::fs;
-use std::time::UNIX_EPOCH;
 
 fn days_to_ymd(mut days: i64) -> (i64, u32, u32) {
     // Civil date algorithm (Howard Hinnant)
@@ -31,12 +30,24 @@ fn format_iso_utc(secs: u64) -> String {
 }
 
 fn main() {
-    let rows_path = "../../data/rows.zst";
-    println!("cargo:rerun-if-changed={rows_path}");
-    let ts = fs::metadata(rows_path)
-        .and_then(|m| m.modified())
-        .ok()
-        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-        .map_or_else(|| "unknown".to_owned(), |d| format_iso_utc(d.as_secs()));
+    const FILE: &str = "../../data/cep.bin";
+    println!("cargo:rerun-if-changed={FILE}");
+    let mut bytes = fs::read(FILE).expect("read cep.bin");
+    assert!(
+        bytes.len() >= 48 && &bytes[..4] == b"CEPB",
+        "invalid CEPB header"
+    );
+    let checksum = u32::from_le_bytes(bytes[44..48].try_into().unwrap());
+    bytes[44..48].fill(0);
+    assert_eq!(crc32fast::hash(&bytes), checksum, "invalid CEPB checksum");
+    let field = |i: usize| u32::from_le_bytes(bytes[i..i + 4].try_into().unwrap());
+    assert_eq!(field(4), 1, "unsupported CEPB version");
+    assert!(field(8) > 0, "empty CEPB archive");
+    assert_eq!(field(16), 48, "invalid CEPB header size");
+    for pos in (16..40).step_by(4) {
+        assert!(field(pos) <= field(pos + 4), "invalid CEPB section order");
+    }
+    assert_eq!(field(40) as usize, bytes.len(), "invalid CEPB size");
+    let ts = format_iso_utc(u64::from(field(12)));
     println!("cargo:rustc-env=DB_UPDATED_AT={ts}");
 }

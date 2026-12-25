@@ -5,17 +5,14 @@ use cep_core::{
 };
 
 fn decode_frame(frame: &[u8]) -> Vec<u8> {
-    let raw = zstd::stream::decode_all(frame).expect("invalid zstd frame");
-    let encoded = super::compress(&raw);
-    assert!(encoded == frame, "frame does not match generator output");
-    raw
+    zstd::stream::decode_all(frame).expect("invalid zstd frame")
 }
 
 #[test]
 fn city_dictionary_is_complete() {
     let (dict, cities) = load_cities();
-    assert_eq!(cities.len(), 5_571);
-    assert!(decode_frame(CITIES) == dict);
+    assert!(!cities.is_empty());
+    assert_eq!(decode_frame(CITIES), dict);
     for city in &cities {
         assert_ne!(text(&dict, city.municipio), "");
         assert_eq!(text(&dict, city.uf).len(), 2);
@@ -93,5 +90,39 @@ fn rows_are_ordered_in_bounds_and_present_in_bitmap() {
         }
         assert_eq!(pos, raw.len());
     }
-    assert_eq!(total, 1_623_192);
+    assert_eq!(total, cep_core::data::CEP_COUNT);
+    assert_eq!(total, bitmap_count());
+}
+
+// Every row has been found in the bitmap. Check its ranks and cardinality
+// independently so that stray bits cannot introduce additional CEPs.
+fn bitmap_count() -> usize {
+    use cep_core::{u64at, BITMAP};
+    let top = u32at(BITMAP, 0);
+    let middle = u32at(BITMAP, 4);
+    let leaves = u32at(BITMAP, 16);
+    assert_eq!(top, 100_000_000_usize.div_ceil(32_768));
+    let mut rank = 20;
+    let mut words = rank + (u32at(BITMAP, 8) + u32at(BITMAP, 12)) * 4;
+    for (len, checkpoints, expected) in [
+        (top, u32at(BITMAP, 8), middle),
+        (middle, u32at(BITMAP, 12), leaves),
+    ] {
+        assert_eq!(checkpoints, len.div_ceil(16));
+        let mut bits = 0;
+        for i in 0..len {
+            if i % 16 == 0 {
+                assert_eq!(u32at(BITMAP, rank), bits);
+                rank += 4;
+            }
+            bits += u64at(BITMAP, words).count_ones() as usize;
+            words += 8;
+        }
+        assert_eq!(bits, expected);
+    }
+    assert_eq!(words + leaves, BITMAP.len());
+    BITMAP[words..]
+        .iter()
+        .map(|b| b.count_ones() as usize)
+        .sum()
 }

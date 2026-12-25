@@ -1,22 +1,30 @@
 #!/bin/sh
 set -eu
 
-if [ $# -lt 1 ]; then
-  echo "Uso: ./update.sh /caminho/para/cep3.bin" >&2
+if [ "$#" -ne 1 ] || [ ! -f "$1" ] || [ ! -s "$1" ]; then
+  echo "Uso: ./update.sh /caminho/para/cep.bin" >&2
   exit 1
 fi
 
-root=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
-cep3=$1
-case "$cep3" in
-  /*) ;;
-  *) cep3="$PWD/$cep3" ;;
+case "$1" in
+  /*) source_file=$1 ;;
+  *) source_file=$PWD/$1 ;;
 esac
-if [ ! -f "$cep3" ]; then
-  echo "Base CEP3 não encontrada: $cep3" >&2
-  exit 1
-fi
-cd "$root"
-cargo run --release --example measure -- "$cep3"
-bun scripts/generate_bitmap.ts
-cargo build --release
+cd "$(dirname "$0")"
+tmp=$(mktemp -d data/.update.XXXXXX)
+restore() {
+  if [ -f "$tmp/previous" ]; then
+    mv -f "$tmp/previous" data/cep.bin
+  fi
+  rm -rf "$tmp"
+}
+trap restore EXIT
+trap 'exit 1' INT TERM
+cp "$source_file" "$tmp/new"
+chmod 644 "$tmp/new"
+cp data/cep.bin "$tmp/previous"
+mv -f "$tmp/new" data/cep.bin
+./scripts/check-data.sh
+cargo build --locked --release
+trap - EXIT
+rm -rf "$tmp"

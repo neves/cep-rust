@@ -2,7 +2,7 @@
 
 Workspace Rust (`edition = 2021`, dependência única de runtime: `zstd`) com base compacta embutida no binário:
 
-- **`crates/cep-core`**: bitmap de existência com ranking `POPCNT`, codec front-coded de nomes, lookup por CEP e prefixo, estatísticas/filtros de cidades, formatadores (`json`, `pretty`, `tsv`, `csv`) e busca textual em streaming.
+- **`crates/cep-core`** — consulta por CEP e prefixo, estatísticas, filtros, formatação e busca textual. O [formato binário](FORMATO.md) descreve o arquivo único `data/cep.bin`, os índices e a codificação dos registros.
 - **`crates/cep-http`**: servidor HTTP/1.1 sem frameworks, pool fixo de workers com fila limitada (`sync_channel`), keep-alive, timeouts, shutdown gracioso, `ETag`/`304`, CORS opcional, `X-Content-Type-Options: nosniff`, métricas Prometheus e OpenAPI.
 - **Crate raiz `cep`**: CLI unificado com servidor HTTP habilitado pela feature `http` (padrão).
 
@@ -75,14 +75,14 @@ mise run check
 | `mise run check-full` | Executa todas as etapas obrigatórias e atualiza o cache local |
 | `mise run check-fast` | Formatação, compilação de todos os alvos, Clippy sem avisos, ShellCheck e actionlint |
 | `mise run test` | Testes do workspace, inclusive exemplos da documentação, e testes do CLI sem HTTP |
-| `mise run check-data` | Integridade da base, recompressão dos blocos e reconstrução do bitmap |
+| `mise run check-data` | Integridade dos blocos, índices, registros e bitmap |
 | `mise run check-security` | Vulnerabilidades, dependências sem uso, versões duplicadas, origens e licenças de terceiros |
 | `mise run coverage` | 100% das linhas, funções e regiões do código-fonte do workspace com as features padrão |
 | `mise run check-perf` | Tamanho do binário de release, tempo e memória do CLI, vazão e latência HTTP |
 
 Na primeira execução, `check` roda todas as etapas. Nas seguintes, compara o conteúdo dos arquivos, inclusive os novos visíveis ao Git, as versões das ferramentas e a configuração de compilação com os resultados em `target/check-cache/`. O cache de segurança expira após 24 horas. Falhas ou mudanças durante a execução impedem a gravação dos novos resultados.
 
-Uma alteração apenas no README refaz a documentação. Mudanças no servidor HTTP repetem a cobertura do workspace e preservam os testes do CLI sem HTTP. Mudanças em `cep-core`, na base ou no arquivo de dependências invalidam ambos. A cobertura já executa os testes padrão, por isso o comando global só executa separadamente os testes sem HTTP e os da documentação.
+Uma alteração apenas em arquivos Markdown refaz a documentação. Mudanças no servidor HTTP repetem a cobertura do workspace e preservam os testes do CLI sem HTTP. Mudanças em `cep-core`, na base ou no arquivo de dependências invalidam ambos. A cobertura já executa os testes padrão, por isso o comando global só executa separadamente os testes sem HTTP e os da documentação.
 
 Para investigar falhas intermitentes ou alterações externas ao repositório, use `mise run check-full`. O comando ignora os resultados anteriores e mantém o cache de compilação do Cargo. Com a variável `CI` definida, `check` também executa tudo sem reutilizar ou gravar resultados locais.
 
@@ -92,11 +92,7 @@ A política em `deny.toml` se aplica às dependências externas. Para verificar 
 
 ### Verificação da base
 
-A verificação percorre os 1.623.192 CEPs, confere os índices e as referências a cidades, ruas e bairros e compara o bitmap reconstruído byte a byte. Para comparar também os cinco arquivos gerados a partir do arquivo CEP3 original, use o comando abaixo. A geração ocorre em um diretório temporário, sem alterar `data/`.
-
-```sh
-CEP3_PATH=/caminho/para/cep3.bin mise run check-data
-```
+A verificação percorre todos os CEPs, confere a ordem, os índices e as referências aos dicionários. Verifica também se o bitmap contém cada CEP, se as contagens acumuladas estão corretas e se o total de bits corresponde ao total de registros. Execute `mise run check-data`.
 
 ### Benchmarks
 
@@ -109,6 +105,10 @@ mise run bench-report
 
 ## Atualização da base
 
+O [projeto cep](https://github.com/neves/cep) gera o arquivo `cep.bin` a partir da versão validada de `dados/cep.sqlite`. Na raiz daquele projeto, execute `mise exec -- bun run exportar rust`. Com os repositórios lado a lado, importe o pacote pronto na raiz de `cep-rust` com o comando abaixo.
+
 ```sh
-./update.sh /caminho/para/cep3.bin
+mise exec -- ./update.sh ../cep/.tmp/exportacao/cep.bin
 ```
+
+O script copia o arquivo, testa a integridade e recompila o executável. Em caso de falha, restaura a versão anterior de `data/cep.bin`. Execute `mise run test` para conferir também os exemplos de consulta e os totais de referência da versão.
