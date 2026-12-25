@@ -80,12 +80,8 @@ pub fn format_row_fields(
 
     match fmt {
         OutputFormat::Json | OutputFormat::Pretty => {
-            let logradouro = log_opt
-                .as_deref()
-                .map_or_else(|| "null".to_owned(), quote);
-            let bairro = bai_opt
-                .as_deref()
-                .map_or_else(|| "null".to_owned(), quote);
+            let logradouro = log_opt.as_deref().map_or_else(|| "null".to_owned(), quote);
+            let bairro = bai_opt.as_deref().map_or_else(|| "null".to_owned(), quote);
             if fmt == OutputFormat::Json {
                 format!(
                     "{{\"cep\":{},\"municipio\":{},\"uf\":{},\"codigoIbge\":{},\"ddd\":{},\"logradouro\":{},\"bairro\":{}}}",

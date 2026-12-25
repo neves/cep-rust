@@ -1,10 +1,11 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
-use crate::codec::{text, u32at, varint};
-use crate::data::{DB_UPDATED_AT, NAMES_INDEX, ROWS, ROW_INDEX, VERSION};
+use crate::codec::{text, u32at};
+use crate::data::{DB_UPDATED_AT, NAMES_INDEX, VERSION};
 use crate::format::quote;
-use crate::lookup::{City, BUCKET_SIZE};
+use crate::lookup::City;
+use crate::rows::{bucket_count, decode_bucket, RowDecoder};
 
 #[derive(Debug, Clone)]
 pub struct CityScan {
@@ -63,26 +64,15 @@ pub fn scan_city_stats(city_count: usize) -> CityScan {
     let mut min_cep: Vec<Option<usize>> = vec![None; city_count];
     let mut total_ceps = 0usize;
 
-    let buckets = (ROW_INDEX.len() / 4) - 1;
-    for b in 0..buckets {
-        let start = u32at(ROW_INDEX, b * 4);
-        let end = u32at(ROW_INDEX, (b + 1) * 4);
-        if start == end {
+    for bucket in 0..bucket_count() {
+        let Some(rows) = decode_bucket(bucket) else {
             continue;
-        }
-        let rows = zstd::stream::decode_all(&ROWS[start..end]).expect("valid zstd row bucket");
-        let mut q = 0;
-        let mut number = b * BUCKET_SIZE;
-        let runs = varint(&rows, &mut q);
-        for _ in 0..runs {
-            let city_id = varint(&rows, &mut q);
-            let cnt = varint(&rows, &mut q);
-            counts[city_id - 1] += cnt;
-            total_ceps += cnt;
-            for _ in 0..cnt {
-                number += varint(&rows, &mut q);
-                let _ = varint(&rows, &mut q);
-                let _ = varint(&rows, &mut q);
+        };
+        let mut decoder = RowDecoder::new(bucket, &rows);
+        while let Some((city_id, run)) = decoder.next_run() {
+            counts[city_id - 1] += run.len();
+            total_ceps += run.len();
+            for (number, _, _) in run {
                 if min_cep[city_id - 1].is_none() {
                     min_cep[city_id - 1] = Some(number);
                 }

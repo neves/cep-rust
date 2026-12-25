@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::fmt::Write as _;
 use std::io::{Read, Write};
 use std::net::TcpStream;
@@ -15,42 +16,36 @@ const MAX_BODY_BYTES: usize = 1024 * 1024;
 const DEFAULT_PREFIX_LIMIT: usize = 100;
 const MAX_PREFIX_LIMIT: usize = 1000;
 
-pub(crate) enum RespBody<'a> {
-    Borrowed(&'a str),
-    Owned(String),
+struct ParsedHeaders {
+    method: String,
+    path: String,
+    query: String,
+    keep_alive: bool,
+    content_len: usize,
+    wants_html: bool,
+    if_none_match: Option<String>,
 }
 
-impl RespBody<'_> {
-    pub(crate) fn as_str(&self) -> &str {
-        match self {
-            RespBody::Borrowed(s) => s,
-            RespBody::Owned(s) => s.as_str(),
-        }
-    }
-}
-
-pub(crate) struct ParsedHeaders {
-    pub method: String,
-    pub path: String,
-    pub query: String,
-    pub keep_alive: bool,
-    pub content_len: usize,
-    pub wants_html: bool,
-    pub if_none_match: Option<String>,
-}
-
-pub(crate) struct RouteResult<'a> {
-    pub status: &'static str,
-    pub content_type: &'static str,
-    pub body: RespBody<'a>,
-    pub etag: Option<&'a str>,
-    pub cache_control: Option<&'static str>,
-    pub hits: u64,
-    pub misses: u64,
+struct RouteResult<'a> {
+    status: &'static str,
+    content_type: &'static str,
+    body: Cow<'a, str>,
+    etag: Option<&'a str>,
+    cache_control: Option<&'static str>,
+    hits: u64,
+    misses: u64,
 }
 
 impl<'a> RouteResult<'a> {
-    fn json(status: &'static str, body: RespBody<'a>) -> Self {
+    fn cached_json(body: &'a str, etag: &'a str) -> Self {
+        Self {
+            etag: Some(etag),
+            cache_control: Some("public, max-age=3600"),
+            ..Self::json("200 OK", Cow::Borrowed(body))
+        }
+    }
+
+    fn json(status: &'static str, body: Cow<'a, str>) -> Self {
         Self {
             status,
             content_type: "application/json; charset=utf-8",
@@ -81,7 +76,7 @@ pub fn parse_batch_input(raw: &str) -> Vec<String> {
         .collect()
 }
 
-pub(crate) fn url_decode(s: &str) -> String {
+fn url_decode(s: &str) -> String {
     let bytes = s.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
@@ -121,7 +116,7 @@ fn query_ceps(query: &str) -> Vec<String> {
     query_param(query, "ceps").map_or_else(Vec::new, |v| parse_batch_input(&v))
 }
 
-pub(crate) fn parse_http_headers(req: &str) -> ParsedHeaders {
+fn parse_http_headers(req: &str) -> ParsedHeaders {
     let mut lines = req.split("\r\n");
     let first = lines.next().unwrap_or("");
     let mut parts = first.split_whitespace();
@@ -169,7 +164,10 @@ pub(crate) fn parse_http_headers(req: &str) -> ParsedHeaders {
     }
 }
 
-#[expect(clippy::too_many_arguments, reason = "explicit HTTP response header fields")]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "explicit HTTP response header fields"
+)]
 pub(crate) fn send_response(
     writer: &mut impl Write,
     status: &str,
@@ -207,6 +205,10 @@ pub(crate) fn send_response(
     writer.flush()
 }
 
+fn normalized_digits(digits: &[u8; 8]) -> &str {
+    std::str::from_utf8(digits).expect("parse_cep returns eight ASCII digits")
+}
+
 fn route_lookup_batch(
     state: &SharedState,
     bucket_cache: &mut Option<(usize, Vec<u8>)>,
@@ -215,7 +217,7 @@ fn route_lookup_batch(
     if ceps.is_empty() {
         return RouteResult::json(
             "400 Bad Request",
-            RespBody::Borrowed("{\"error\":\"no ceps provided\"}"),
+            Cow::Borrowed("{\"error\":\"no ceps provided\"}"),
         );
     }
     let mut out = String::from("[");
@@ -231,7 +233,7 @@ fn route_lookup_batch(
                 out.push_str(&format_null(arg));
             }
             Some((cep, digits_buf)) => {
-                let digits = std::str::from_utf8(&digits_buf).unwrap();
+                let digits = normalized_digits(&digits_buf);
                 if cep_exists(cep) {
                     hits += 1;
                     out.push_str(&format_lookup_json(
@@ -249,7 +251,7 @@ fn route_lookup_batch(
         }
     }
     out.push(']');
-    let mut r = RouteResult::json("200 OK", RespBody::Owned(out));
+    let mut r = RouteResult::json("200 OK", Cow::Owned(out));
     r.hits = hits;
     r.misses = misses;
     r
@@ -259,7 +261,7 @@ fn route_exists_batch(ceps: &[String]) -> RouteResult<'static> {
     if ceps.is_empty() {
         return RouteResult::json(
             "400 Bad Request",
-            RespBody::Borrowed("{\"error\":\"no ceps provided\"}"),
+            Cow::Borrowed("{\"error\":\"no ceps provided\"}"),
         );
     }
     let mut out = String::from("[");
@@ -287,7 +289,7 @@ fn route_exists_batch(ceps: &[String]) -> RouteResult<'static> {
         }
     }
     out.push(']');
-    let mut r = RouteResult::json("200 OK", RespBody::Owned(out));
+    let mut r = RouteResult::json("200 OK", Cow::Owned(out));
     r.hits = hits;
     r.misses = misses;
     r
@@ -301,7 +303,7 @@ fn route_prefix(state: &SharedState, prefix: &str, query: &str) -> RouteResult<'
     let Some(rows) = lookup_prefix(prefix, limit) else {
         return RouteResult::json(
             "400 Bad Request",
-            RespBody::Borrowed("{\"error\":\"invalid prefix\"}"),
+            Cow::Borrowed("{\"error\":\"invalid prefix\"}"),
         );
     };
     let mut out = String::from("[");
@@ -321,12 +323,158 @@ fn route_prefix(state: &SharedState, prefix: &str, query: &str) -> RouteResult<'
         ));
     }
     out.push(']');
-    RouteResult::json("200 OK", RespBody::Owned(out))
+    RouteResult::json("200 OK", Cow::Owned(out))
 }
 
 /// Pure route dispatcher separated from socket I/O for straightforward unit testing.
-#[expect(clippy::too_many_lines, reason = "central HTTP route table")]
-pub(crate) fn dispatch_request<'a>(
+fn route_root(state: &SharedState, wants_html: bool) -> RouteResult<'_> {
+    let (content_type, body, etag) = if wants_html {
+        (
+            "text/html; charset=utf-8",
+            Cow::Borrowed(state.root_html.as_str()),
+            Some(state.root_html_etag.as_str()),
+        )
+    } else {
+        (
+            "application/json; charset=utf-8",
+            Cow::Borrowed(state.root_json.as_str()),
+            Some(state.root_etag.as_str()),
+        )
+    };
+    RouteResult {
+        status: "200 OK",
+        content_type,
+        body,
+        etag,
+        cache_control: Some("public, max-age=3600"),
+        hits: 0,
+        misses: 0,
+    }
+}
+
+fn route_cities<'a>(state: &'a SharedState, query: &str) -> RouteResult<'a> {
+    let uf = query_param(query, "uf");
+    let ddd = query_param(query, "ddd").and_then(|v| v.parse::<u8>().ok());
+    let q = query_param(query, "q");
+    let b = state.stats_bundle();
+    if uf.is_none() && ddd.is_none() && q.is_none() {
+        RouteResult::cached_json(&b.cidades_json, &b.cidades_etag)
+    } else {
+        let filter = CityFilter {
+            uf: uf.as_deref(),
+            ddd,
+            query: q.as_deref(),
+            ibge: None,
+        };
+        RouteResult::json(
+            "200 OK",
+            Cow::Owned(format_cidades_filtered(
+                &state.dict,
+                &state.cities,
+                &b.scan,
+                &filter,
+            )),
+        )
+    }
+}
+
+fn route_search(state: &SharedState, query: &str) -> RouteResult<'static> {
+    let q = query_param(query, "q");
+    let uf = query_param(query, "uf");
+    let ddd = query_param(query, "ddd").and_then(|s| s.parse::<u8>().ok());
+    let cidade = query_param(query, "cidade");
+    let ibge = query_param(query, "ibge").and_then(|s| s.parse::<u32>().ok());
+    let limit = query_param(query, "limit")
+        .and_then(|s| s.parse::<usize>().ok())
+        .unwrap_or(20)
+        .clamp(1, 200);
+    let filter = SearchFilter {
+        query: q.as_deref().filter(|s| !s.trim().is_empty()),
+        uf: uf.as_deref().filter(|s| !s.trim().is_empty()),
+        ddd,
+        cidade: cidade.as_deref().filter(|s| !s.trim().is_empty()),
+        ibge,
+    };
+    if filter.query.is_none() && !filter.has_city_filter() {
+        RouteResult::json(
+            "400 Bad Request",
+            Cow::Borrowed("{\"error\":\"missing q or filter parameter\"}"),
+        )
+    } else {
+        let items = cep_core::search_ceps(
+            &filter,
+            &state.dict,
+            &state.cities,
+            limit,
+            OutputFormat::Json,
+        );
+        RouteResult::json("200 OK", Cow::Owned(format!("[{}]", items.join(","))))
+    }
+}
+
+fn route_lookup(
+    state: &SharedState,
+    bucket_cache: &mut Option<(usize, Vec<u8>)>,
+    arg: &str,
+) -> RouteResult<'static> {
+    match parse_cep(arg) {
+        None => {
+            let mut r = RouteResult::json("400 Bad Request", Cow::Owned(format_null(arg)));
+            r.misses = 1;
+            r
+        }
+        Some((cep, digits_buf)) => {
+            let digits = normalized_digits(&digits_buf);
+            if cep_exists(cep) {
+                let mut r = RouteResult::json(
+                    "200 OK",
+                    Cow::Owned(format_lookup_json(
+                        &state.dict,
+                        &state.cities,
+                        bucket_cache,
+                        cep,
+                        digits,
+                    )),
+                );
+                r.hits = 1;
+                r
+            } else {
+                let mut r = RouteResult::json("404 Not Found", Cow::Owned(format_null(digits)));
+                r.misses = 1;
+                r
+            }
+        }
+    }
+}
+
+fn route_exists(arg: &str) -> RouteResult<'static> {
+    match parse_cep(arg) {
+        None => {
+            let mut r = RouteResult::json(
+                "400 Bad Request",
+                Cow::Owned(format!("{{\"cep\":{},\"exists\":false}}", quote(arg))),
+            );
+            r.misses = 1;
+            r
+        }
+        Some((cep, digits_buf)) => {
+            let digits = normalized_digits(&digits_buf);
+            let ex = cep_exists(cep);
+            let mut r = RouteResult::json(
+                if ex { "200 OK" } else { "404 Not Found" },
+                Cow::Owned(format!("{{\"cep\":{},\"exists\":{ex}}}", quote(digits))),
+            );
+            if ex {
+                r.hits = 1;
+            } else {
+                r.misses = 1;
+            }
+            r
+        }
+    }
+}
+
+fn dispatch_request<'a>(
     state: &'a SharedState,
     bucket_cache: &mut Option<(usize, Vec<u8>)>,
     hdr: &ParsedHeaders,
@@ -337,37 +485,14 @@ pub(crate) fn dispatch_request<'a>(
     let query = hdr.query.as_str();
 
     match (method, path) {
-        ("GET" | "HEAD", "/") => {
-            let (content_type, body, etag) = if hdr.wants_html {
-                (
-                    "text/html; charset=utf-8",
-                    RespBody::Borrowed(state.root_html.as_str()),
-                    Some(state.root_html_etag.as_str()),
-                )
-            } else {
-                (
-                    "application/json; charset=utf-8",
-                    RespBody::Borrowed(state.root_json.as_str()),
-                    Some(state.root_etag.as_str()),
-                )
-            };
-            RouteResult {
-                status: "200 OK",
-                content_type,
-                body,
-                etag,
-                cache_control: Some("public, max-age=3600"),
-                hits: 0,
-                misses: 0,
-            }
-        }
+        ("GET" | "HEAD", "/") => route_root(state, hdr.wants_html),
         ("GET" | "HEAD", "/health") => {
-            RouteResult::json("200 OK", RespBody::Borrowed("{\"status\":\"ok\"}"))
+            RouteResult::json("200 OK", Cow::Borrowed("{\"status\":\"ok\"}"))
         }
         ("GET" | "HEAD", "/metrics") => RouteResult {
             status: "200 OK",
             content_type: "text/plain; version=0.0.4; charset=utf-8",
-            body: RespBody::Owned(state.metrics.format_prometheus()),
+            body: Cow::Owned(state.metrics.format_prometheus()),
             etag: None,
             cache_control: None,
             hits: 0,
@@ -375,79 +500,33 @@ pub(crate) fn dispatch_request<'a>(
         },
         ("GET" | "HEAD", "/stats") => {
             let b = state.stats_bundle();
-            RouteResult {
-                status: "200 OK",
-                content_type: "application/json; charset=utf-8",
-                body: RespBody::Borrowed(&b.stats_json),
-                etag: Some(&b.stats_etag),
-                cache_control: Some("public, max-age=3600"),
-                hits: 0,
-                misses: 0,
-            }
+            RouteResult::cached_json(&b.stats_json, &b.stats_etag)
         }
-        ("GET" | "HEAD", "/cidades") => {
-            let uf = query_param(query, "uf");
-            let ddd = query_param(query, "ddd").and_then(|v| v.parse::<u8>().ok());
-            let q = query_param(query, "q");
-            let b = state.stats_bundle();
-            if uf.is_none() && ddd.is_none() && q.is_none() {
-                RouteResult {
-                    status: "200 OK",
-                    content_type: "application/json; charset=utf-8",
-                    body: RespBody::Borrowed(&b.cidades_json),
-                    etag: Some(&b.cidades_etag),
-                    cache_control: Some("public, max-age=3600"),
-                    hits: 0,
-                    misses: 0,
-                }
-            } else {
-                let filter = CityFilter {
-                    uf: uf.as_deref(),
-                    ddd,
-                    query: q.as_deref(),
-                    ibge: None,
-                };
-                RouteResult::json(
-                    "200 OK",
-                    RespBody::Owned(format_cidades_filtered(
-                        &state.dict,
-                        &state.cities,
-                        &b.scan,
-                        &filter,
-                    )),
-                )
-            }
-        }
+        ("GET" | "HEAD", "/cidades") => route_cities(state, query),
         ("GET" | "HEAD", p) if p.starts_with("/cidades/") => match p[9..].parse::<u32>() {
             Err(_) => RouteResult::json(
                 "400 Bad Request",
-                RespBody::Borrowed("{\"error\":\"invalid ibge\"}"),
+                Cow::Borrowed("{\"error\":\"invalid ibge\"}"),
             ),
             Ok(ibge) => {
                 let b = state.stats_bundle();
                 if let Some(json) = find_cidade_by_ibge(&state.dict, &state.cities, &b.scan, ibge) {
-                    let mut r = RouteResult::json("200 OK", RespBody::Owned(json));
+                    let mut r = RouteResult::json("200 OK", Cow::Owned(json));
                     r.hits = 1;
                     r
                 } else {
                     let mut r = RouteResult::json(
                         "404 Not Found",
-                        RespBody::Borrowed("{\"error\":\"not found\"}"),
+                        Cow::Borrowed("{\"error\":\"not found\"}"),
                     );
                     r.misses = 1;
                     r
                 }
             }
         },
-        ("GET" | "HEAD", "/openapi.json" | "/swagger.json") => RouteResult {
-            status: "200 OK",
-            content_type: "application/json; charset=utf-8",
-            body: RespBody::Borrowed(&state.openapi_json),
-            etag: Some(&state.openapi_etag),
-            cache_control: Some("public, max-age=3600"),
-            hits: 0,
-            misses: 0,
-        },
+        ("GET" | "HEAD", "/openapi.json" | "/swagger.json") => {
+            RouteResult::cached_json(&state.openapi_json, &state.openapi_etag)
+        }
         ("GET" | "HEAD", "/cep") => {
             if let Some(prefix) = query_param(query, "prefix") {
                 route_prefix(state, &prefix, query)
@@ -455,117 +534,45 @@ pub(crate) fn dispatch_request<'a>(
                 route_lookup_batch(state, bucket_cache, &query_ceps(query))
             }
         }
-        ("POST", "/cep") => {
-            route_lookup_batch(state, bucket_cache, &parse_batch_input(body_str))
-        }
+        ("POST", "/cep") => route_lookup_batch(state, bucket_cache, &parse_batch_input(body_str)),
         ("GET" | "HEAD", "/exists") => route_exists_batch(&query_ceps(query)),
         ("POST", "/exists") => route_exists_batch(&parse_batch_input(body_str)),
-        ("GET" | "HEAD", "/search") => {
-            let q = query_param(query, "q");
-            let uf = query_param(query, "uf");
-            let ddd = query_param(query, "ddd").and_then(|s| s.parse::<u8>().ok());
-            let cidade = query_param(query, "cidade");
-            let ibge = query_param(query, "ibge").and_then(|s| s.parse::<u32>().ok());
-            let limit = query_param(query, "limit")
-                .and_then(|s| s.parse::<usize>().ok())
-                .unwrap_or(20)
-                .clamp(1, 200);
-            let filter = SearchFilter {
-                query: q.as_deref().filter(|s| !s.trim().is_empty()),
-                uf: uf.as_deref().filter(|s| !s.trim().is_empty()),
-                ddd,
-                cidade: cidade.as_deref().filter(|s| !s.trim().is_empty()),
-                ibge,
-            };
-            if filter.query.is_none() && !filter.has_city_filter() {
-                RouteResult::json(
-                    "400 Bad Request",
-                    RespBody::Borrowed("{\"error\":\"missing q or filter parameter\"}"),
-                )
-            } else {
-                let items = cep_core::search_ceps(
-                    &filter,
-                    &state.dict,
-                    &state.cities,
-                    limit,
-                    OutputFormat::Json,
-                );
-                RouteResult::json("200 OK", RespBody::Owned(format!("[{}]", items.join(","))))
-            }
-        }
-        ("GET" | "HEAD", p) if p.starts_with("/cep/") => {
-            let arg = &p[5..];
-            match parse_cep(arg) {
-                None => {
-                    let mut r =
-                        RouteResult::json("400 Bad Request", RespBody::Owned(format_null(arg)));
-                    r.misses = 1;
-                    r
-                }
-                Some((cep, digits_buf)) => {
-                    let digits = std::str::from_utf8(&digits_buf).unwrap();
-                    if cep_exists(cep) {
-                        let mut r = RouteResult::json(
-                            "200 OK",
-                            RespBody::Owned(format_lookup_json(
-                                &state.dict,
-                                &state.cities,
-                                bucket_cache,
-                                cep,
-                                digits,
-                            )),
-                        );
-                        r.hits = 1;
-                        r
-                    } else {
-                        let mut r = RouteResult::json(
-                            "404 Not Found",
-                            RespBody::Owned(format_null(digits)),
-                        );
-                        r.misses = 1;
-                        r
-                    }
-                }
-            }
-        }
-        ("GET" | "HEAD", p) if p.starts_with("/exists/") => {
-            let arg = &p[8..];
-            match parse_cep(arg) {
-                None => {
-                    let mut r = RouteResult::json(
-                        "400 Bad Request",
-                        RespBody::Owned(format!("{{\"cep\":{},\"exists\":false}}", quote(arg))),
-                    );
-                    r.misses = 1;
-                    r
-                }
-                Some((cep, digits_buf)) => {
-                    let digits = std::str::from_utf8(&digits_buf).unwrap();
-                    let ex = cep_exists(cep);
-                    let mut r = RouteResult::json(
-                        if ex { "200 OK" } else { "404 Not Found" },
-                        RespBody::Owned(format!("{{\"cep\":{},\"exists\":{ex}}}", quote(digits))),
-                    );
-                    if ex {
-                        r.hits = 1;
-                    } else {
-                        r.misses = 1;
-                    }
-                    r
-                }
-            }
-        }
+        ("GET" | "HEAD", "/search") => route_search(state, query),
+        ("GET" | "HEAD", p) if p.starts_with("/cep/") => route_lookup(state, bucket_cache, &p[5..]),
+        ("GET" | "HEAD", p) if p.starts_with("/exists/") => route_exists(&p[8..]),
         ("GET" | "HEAD" | "POST", _) => {
-            RouteResult::json("404 Not Found", RespBody::Borrowed("{\"error\":\"not found\"}"))
+            RouteResult::json("404 Not Found", Cow::Borrowed("{\"error\":\"not found\"}"))
         }
         _ => RouteResult::json(
             "405 Method Not Allowed",
-            RespBody::Borrowed("{\"error\":\"method not allowed\"}"),
+            Cow::Borrowed("{\"error\":\"method not allowed\"}"),
         ),
     }
 }
 
-pub fn handle_client(
+fn record_metrics(
+    metrics: &crate::Metrics,
+    result: &RouteResult<'_>,
+    final_status: &str,
+    elapsed: std::time::Duration,
+) {
+    metrics.requests.fetch_add(1, Ordering::Relaxed);
+    if result.hits > 0 {
+        metrics.hits.fetch_add(result.hits, Ordering::Relaxed);
+    }
+    if result.misses > 0 {
+        metrics.misses.fetch_add(result.misses, Ordering::Relaxed);
+    }
+    if final_status.starts_with('4') || final_status.starts_with('5') {
+        metrics.errors.fetch_add(1, Ordering::Relaxed);
+    }
+    metrics.duration_us.fetch_add(
+        u64::try_from(elapsed.as_micros()).unwrap_or(u64::MAX),
+        Ordering::Relaxed,
+    );
+}
+
+pub(super) fn handle_client(
     stream: TcpStream,
     state: &SharedState,
     bucket_cache: &mut Option<(usize, Vec<u8>)>,
@@ -576,7 +583,20 @@ pub fn handle_client(
     serve_stream(stream, state, bucket_cache);
 }
 
-#[expect(clippy::too_many_lines, reason = "HTTP keep-alive request loop")]
+fn send_request_error(stream: &mut impl Write, cors: bool, status: &str, body: &str) {
+    let _ = send_response(
+        stream,
+        status,
+        "application/json; charset=utf-8",
+        body,
+        false,
+        false,
+        cors,
+        None,
+        None,
+    );
+}
+
 pub(crate) fn serve_stream(
     mut stream: impl Read + Write,
     state: &SharedState,
@@ -591,16 +611,11 @@ pub(crate) fn serve_stream(
                 break pos + 4;
             }
             if used == buf.len() {
-                let _ = send_response(
+                send_request_error(
                     &mut stream,
-                    "431 Request Header Fields Too Large",
-                    "application/json; charset=utf-8",
-                    "{\"error\":\"headers too large\"}",
-                    false,
-                    false,
                     state.cors,
-                    None,
-                    None,
+                    "431 Request Header Fields Too Large",
+                    "{\"error\":\"headers too large\"}",
                 );
                 return;
             }
@@ -612,32 +627,22 @@ pub(crate) fn serve_stream(
 
         let t0 = Instant::now();
         let Ok(req) = std::str::from_utf8(&buf[..end]) else {
-            let _ = send_response(
+            send_request_error(
                 &mut stream,
-                "400 Bad Request",
-                "application/json; charset=utf-8",
-                "{\"error\":\"invalid request\"}",
-                false,
-                false,
                 state.cors,
-                None,
-                None,
+                "400 Bad Request",
+                "{\"error\":\"invalid request\"}",
             );
             return;
         };
 
         let hdr = parse_http_headers(req);
         if hdr.content_len > MAX_BODY_BYTES {
-            let _ = send_response(
+            send_request_error(
                 &mut stream,
-                "413 Payload Too Large",
-                "application/json; charset=utf-8",
-                "{\"error\":\"body too large\"}",
-                false,
-                false,
                 state.cors,
-                None,
-                None,
+                "413 Payload Too Large",
+                "{\"error\":\"body too large\"}",
             );
             return;
         }
@@ -682,26 +687,10 @@ pub(crate) fn serve_stream(
         let (final_status, final_body) = if not_modified {
             ("304 Not Modified", "")
         } else {
-            (result.status, result.body.as_str())
+            (result.status, result.body.as_ref())
         };
 
-        state.metrics.requests.fetch_add(1, Ordering::Relaxed);
-        if result.hits > 0 {
-            state.metrics.hits.fetch_add(result.hits, Ordering::Relaxed);
-        }
-        if result.misses > 0 {
-            state
-                .metrics
-                .misses
-                .fetch_add(result.misses, Ordering::Relaxed);
-        }
-        if final_status.starts_with('4') || final_status.starts_with('5') {
-            state.metrics.errors.fetch_add(1, Ordering::Relaxed);
-        }
-        state.metrics.duration_us.fetch_add(
-            u64::try_from(t0.elapsed().as_micros()).unwrap_or(u64::MAX),
-            Ordering::Relaxed,
-        );
+        record_metrics(&state.metrics, &result, final_status, t0.elapsed());
 
         if send_response(
             &mut stream,

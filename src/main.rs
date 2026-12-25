@@ -20,7 +20,14 @@ fn main() {
     let is_special = args.first().is_some_and(|a| {
         matches!(
             a.as_str(),
-            "-h" | "--help" | "-v" | "--version" | "-s" | "--serve" | "stats" | "cidades" | "search"
+            "-h" | "--help"
+                | "-v"
+                | "--version"
+                | "-s"
+                | "--serve"
+                | "stats"
+                | "cidades"
+                | "search"
         )
     });
     let has_prefix = args.iter().any(|a| a == "--prefix");

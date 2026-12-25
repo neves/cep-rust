@@ -1,5 +1,6 @@
 use crate::codec::{read_text, u32at, varint, Text};
-use crate::data::{CITIES, NAMES, NAMES_INDEX, ROWS, ROW_INDEX};
+use crate::data::{CITIES, NAMES, NAMES_INDEX};
+use crate::rows::{bucket_count, decode_bucket, RowDecoder};
 
 pub const BUCKET_SIZE: usize = 100_000;
 const NAME_CHUNK_SIZE: usize = 16_384;
@@ -89,29 +90,16 @@ pub fn lookup_row(
     bucket_cache: &mut Option<(usize, Vec<u8>)>,
 ) -> Option<(usize, usize, usize)> {
     let bucket = cep / BUCKET_SIZE;
-    let start = u32at(ROW_INDEX, bucket * 4);
-    let end = u32at(ROW_INDEX, (bucket + 1) * 4);
-    if start == end {
-        return None;
-    }
-    let rows: &[u8] = match bucket_cache {
-        Some((b, data)) if *b == bucket => data.as_slice(),
-        _ => {
-            let decoded = zstd::stream::decode_all(&ROWS[start..end]).expect("valid zstd row bucket");
-            bucket_cache.insert((bucket, decoded)).1.as_slice()
-        }
+    let rows = match bucket_cache {
+        Some((cached, data)) if *cached == bucket => data.as_slice(),
+        _ => bucket_cache
+            .insert((bucket, decode_bucket(bucket)?))
+            .1
+            .as_slice(),
     };
-
-    let mut q = 0;
-    let mut number = bucket * BUCKET_SIZE;
-    let runs = varint(rows, &mut q);
-    for _ in 0..runs {
-        let city = varint(rows, &mut q);
-        let count = varint(rows, &mut q);
-        for _ in 0..count {
-            number += varint(rows, &mut q);
-            let street = varint(rows, &mut q);
-            let hood = varint(rows, &mut q);
+    let mut decoder = RowDecoder::new(bucket, rows);
+    while let Some((city, run)) = decoder.next_run() {
+        for (number, street, hood) in run {
             if number == cep {
                 return Some((city, street, hood));
             }
@@ -158,28 +146,18 @@ pub fn lookup_prefix(prefix: &str, limit: usize) -> Option<Vec<(usize, usize, us
     if limit == 0 {
         return Some(Vec::new());
     }
-    let max_bucket = (ROW_INDEX.len() / 4) - 2;
+    let max_bucket = bucket_count() - 1;
     let b_start = (lo / BUCKET_SIZE).min(max_bucket);
     let b_end = (hi / BUCKET_SIZE).min(max_bucket);
     let mut out = Vec::new();
 
     for bucket in b_start..=b_end {
-        let start = u32at(ROW_INDEX, bucket * 4);
-        let end = u32at(ROW_INDEX, (bucket + 1) * 4);
-        if start == end {
+        let Some(rows) = decode_bucket(bucket) else {
             continue;
-        }
-        let rows = zstd::stream::decode_all(&ROWS[start..end]).expect("valid zstd row bucket");
-        let mut q = 0;
-        let mut number = bucket * BUCKET_SIZE;
-        let runs = varint(&rows, &mut q);
-        for _ in 0..runs {
-            let city = varint(&rows, &mut q);
-            let count = varint(&rows, &mut q);
-            for _ in 0..count {
-                number += varint(&rows, &mut q);
-                let street = varint(&rows, &mut q);
-                let hood = varint(&rows, &mut q);
+        };
+        let mut decoder = RowDecoder::new(bucket, &rows);
+        while let Some((city, run)) = decoder.next_run() {
+            for (number, street, hood) in run {
                 if number > hi {
                     return Some(out);
                 }

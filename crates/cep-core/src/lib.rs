@@ -3,6 +3,7 @@ pub mod codec;
 pub mod data;
 pub mod format;
 pub mod lookup;
+mod rows;
 pub mod search;
 pub mod stats;
 

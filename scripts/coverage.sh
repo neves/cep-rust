@@ -20,6 +20,8 @@ fi
 PROFDATA="$BIN_DIR/llvm-profdata"
 COV="$BIN_DIR/llvm-cov"
 
+# Keep concurrent builds with other feature sets from replacing the profiled CLI.
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$ROOT/target}/instrumented"
 export RUSTFLAGS="${RUSTFLAGS:-} -C instrument-coverage"
 export LLVM_PROFILE_FILE="$OUT_DIR/coverage-%p-%m.profraw"
 

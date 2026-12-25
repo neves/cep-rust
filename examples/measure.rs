@@ -1,11 +1,248 @@
+//! Convert the legacy CEP3 archive to the embedded lookup tables.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::io::Read;
+
+use cep_core::{lookup::BUCKET_SIZE, u32at};
 use flate2::read::GzDecoder;
-use std::{collections::{BTreeMap,BTreeSet}, fs, io::Read};
-fn unzip(x:&[u8])->Vec<u8>{let mut z=Vec::new();GzDecoder::new(x).read_to_end(&mut z).unwrap();z}
-fn u32at(b:&[u8],p:usize)->usize{u32::from_le_bytes(b[p..p+4].try_into().unwrap()) as usize}
-fn put(mut n:usize,o:&mut Vec<u8>){while n>=128{o.push((n as u8)|128);n>>=7;}o.push(n as u8);}
-fn main(){let path=std::env::args().nth(1).unwrap_or_else(||panic!("uso: measure <caminho-para-cep3.bin>"));let b=fs::read(&path).unwrap_or_else(|e|panic!("não foi possível ler {path}: {e}"));let mut rec=BTreeMap::<usize,(String,String,String,String,u32,u8)>::new();
-for p in 0..10000 {let s=u32at(&b,p*8+4);let e=u32at(&b,(p+1)*8+4);if s==e{continue}let groups:serde_json::Value=serde_json::from_slice(&unzip(&b[s..e])).unwrap();for g in groups.as_array().unwrap(){let off=g[2].as_u64().unwrap() as usize;let sz=g[3].as_u64().unwrap() as usize;let first=g[4].as_u64().unwrap() as usize;let rows:Vec<Vec<Option<String>>>=serde_json::from_slice(&unzip(&b[off..off+sz])).unwrap();let mut cep=p*10000;let mut v=0usize;let mut ri=first;for c in g[5].as_str().unwrap().bytes(){let d=(c-35) as usize;v=v*16+(d&15);if d<16{cep+=v;v=0;let row=&rows[ri];ri+=1;rec.entry(cep).or_insert((g[0].as_str().unwrap().to_owned(),g[1].as_str().unwrap().to_owned(),row[0].clone().unwrap_or_default(),row[1].clone().unwrap_or_default(),g[6].as_u64().unwrap() as u32,g[7].as_u64().unwrap() as u8));}}}}
-let mut cities=BTreeSet::new();let mut streets=BTreeSet::new();let mut hoods=BTreeSet::new();for r in rec.values(){cities.insert((r.0.clone(),r.1.clone(),r.4,r.5));if !r.2.is_empty(){streets.insert(r.2.clone());}if !r.3.is_empty(){hoods.insert(r.3.clone());}}
-let sum=|s:&BTreeSet<String>|s.iter().map(|x|x.len()+1).sum::<usize>();println!("records={} cities={} streets={} hoods={} stringbytes={}",rec.len(),cities.len(),streets.len(),hoods.len(),sum(&streets)+sum(&hoods)+cities.iter().map(|x|x.0.len()+x.1.len()+1).sum::<usize>());
-let cityvec:Vec<_>=cities.iter().cloned().collect();let streetvec:Vec<_>=streets.iter().cloned().collect();let hoodvec:Vec<_>=hoods.iter().cloned().collect();let cm:BTreeMap<_,_>=cityvec.iter().enumerate().map(|(i,x)|(x.clone(),i+1)).collect();let sm:BTreeMap<_,_>=streetvec.iter().enumerate().map(|(i,x)|(x.clone(),i+1)).collect();let hm:BTreeMap<_,_>=hoodvec.iter().enumerate().map(|(i,x)|(x.clone(),i+1)).collect();let mut buckets=vec![Vec::<(usize,usize,usize,usize)>::new();1000];for (cep,r) in &rec{let city=cm[&(r.0.clone(),r.1.clone(),r.4,r.5)];let street=if r.2.is_empty(){0}else{sm[&r.2]};let hood=if r.3.is_empty(){0}else{hm[&r.3]};buckets[cep/100000].push((*cep,city,street,hood));}let mut rows=Vec::new();let mut idx=Vec::with_capacity(1001);for (bi,entries) in buckets.iter().enumerate(){idx.push(rows.len() as u32);if entries.is_empty(){continue}let mut runs=Vec::<(usize,Vec<(usize,usize,usize)>)>::new();let mut prevcep=bi*100000;for (cep,city,street,hood) in entries{if runs.last().map(|x|x.0)!=Some(*city){runs.push((*city,Vec::new()));}runs.last_mut().unwrap().1.push((*cep-prevcep,*street,*hood));prevcep=*cep;}let mut raw=Vec::new();put(runs.len(),&mut raw);for (city,values) in runs{put(city,&mut raw);put(values.len(),&mut raw);for (delta,street,hood) in values{put(delta,&mut raw);put(street,&mut raw);put(hood,&mut raw);}}let compressed=zstd::stream::encode_all(&raw[..],19).unwrap();rows.extend(compressed);}idx.push(rows.len() as u32);let idx_bytes:Vec<u8>=idx.iter().flat_map(|n|n.to_le_bytes()).collect();let mut cities_raw=Vec::new();put(cityvec.len(),&mut cities_raw);for (m,u,ib,ddd) in &cityvec{put(m.len(),&mut cities_raw);cities_raw.extend(m.as_bytes());put(u.len(),&mut cities_raw);cities_raw.extend(u.as_bytes());put(*ib as usize,&mut cities_raw);cities_raw.push(*ddd);}let mut names=Vec::new();let mut sidx=Vec::new();let mut hidx=Vec::new();let chunk=16384;for (set,idx) in [(&streetvec,&mut sidx),(&hoodvec,&mut hidx)]{idx.push(names.len() as u32);for entries in set.chunks(chunk){let mut raw=Vec::new();put(entries.len(),&mut raw);let mut prev=Vec::<u8>::new();for v in entries{let bytes=v.as_bytes();let common=prev.iter().zip(bytes).take_while(|(a,b)|a==b).count();let suffix=&bytes[common..];put(common,&mut raw);put(suffix.len(),&mut raw);raw.extend(suffix);prev.clear();prev.extend(bytes);}let compressed=zstd::stream::encode_all(&raw[..],19).unwrap();names.extend(compressed);idx.push(names.len() as u32);}}let mut name_index=Vec::new();for n in [streetvec.len(),hoodvec.len(),sidx.len()-1,hidx.len()-1]{name_index.extend((n as u32).to_le_bytes());}for n in sidx.iter().chain(hidx.iter()){name_index.extend(n.to_le_bytes());}let dict=zstd::stream::encode_all(&cities_raw[..],19).unwrap();fs::write("data/cities.zst",&dict).unwrap();fs::write("data/names.zst",&names).unwrap();fs::write("data/names.idx",&name_index).unwrap();fs::write("data/rows.zst",&rows).unwrap();fs::write("data/rows.idx",&idx_bytes).unwrap();println!("cities_raw={} names_frames={} names_index={} row_frames={} row_index={}",cities_raw.len(),names.len(),name_index.len(),rows.len(),idx_bytes.len());
+
+type CityKey<'a> = (&'a str, &'a str, u32, u8);
+
+struct Record {
+    city: String,
+    state: String,
+    street: String,
+    hood: String,
+    ibge: u32,
+    ddd: u8,
+}
+
+impl Record {
+    fn city_key(&self) -> CityKey<'_> {
+        (&self.city, &self.state, self.ibge, self.ddd)
+    }
+}
+
+fn unzip(bytes: &[u8]) -> Vec<u8> {
+    let mut raw = Vec::new();
+    GzDecoder::new(bytes)
+        .read_to_end(&mut raw)
+        .expect("valid gzip frame");
+    raw
+}
+
+fn read_records(bytes: &[u8]) -> BTreeMap<usize, Record> {
+    let mut records = BTreeMap::new();
+    for prefix in 0..10_000 {
+        let start = u32at(bytes, prefix * 8 + 4);
+        let end = u32at(bytes, (prefix + 1) * 8 + 4);
+        if start == end {
+            continue;
+        }
+        let groups: Vec<serde_json::Value> =
+            serde_json::from_slice(&unzip(&bytes[start..end])).expect("CEP3 groups");
+        for group in groups {
+            let number = |index: usize| group[index].as_u64().expect("numeric group field");
+            let offset = usize::try_from(number(2)).expect("row offset");
+            let size = usize::try_from(number(3)).expect("row frame length");
+            let mut row_index = usize::try_from(number(4)).expect("first row");
+            let rows: Vec<Vec<Option<String>>> =
+                serde_json::from_slice(&unzip(&bytes[offset..offset + size])).expect("CEP3 rows");
+            let mut cep = prefix * 10_000;
+            let mut delta = 0;
+            // CEP3 encodes deltas as hexadecimal digits with a continuation bit.
+            for byte in group[5].as_str().expect("encoded deltas").bytes() {
+                let digit = usize::from(byte - 35);
+                delta = delta * 16 + (digit & 15);
+                if digit < 16 {
+                    cep += delta;
+                    delta = 0;
+                    let row = &rows[row_index];
+                    row_index += 1;
+                    records.entry(cep).or_insert_with(|| Record {
+                        city: group[0].as_str().expect("city").to_owned(),
+                        state: group[1].as_str().expect("state").to_owned(),
+                        street: row[0].clone().unwrap_or_default(),
+                        hood: row[1].clone().unwrap_or_default(),
+                        ibge: u32::try_from(number(6)).expect("IBGE code"),
+                        ddd: u8::try_from(number(7)).expect("DDD code"),
+                    });
+                }
+            }
+        }
+    }
+    records
+}
+
+fn put(mut value: usize, output: &mut Vec<u8>) {
+    while value >= 128 {
+        output.push(value.to_le_bytes()[0] | 128);
+        value >>= 7;
+    }
+    output.push(value.to_le_bytes()[0]);
+}
+
+fn index_value(value: usize) -> u32 {
+    u32::try_from(value).expect("index must fit the 32-bit file format")
+}
+
+fn compress(raw: &[u8]) -> Vec<u8> {
+    zstd::stream::encode_all(raw, 19).expect("compress lookup data")
+}
+
+fn ids<T: Ord + Copy>(items: BTreeSet<T>) -> BTreeMap<T, usize> {
+    items
+        .into_iter()
+        .enumerate()
+        .map(|(i, key)| (key, i + 1))
+        .collect()
+}
+
+fn encode_rows(
+    records: &BTreeMap<usize, Record>,
+    cities: &BTreeMap<CityKey<'_>, usize>,
+    streets: &BTreeMap<&str, usize>,
+    hoods: &BTreeMap<&str, usize>,
+) -> (Vec<u8>, Vec<u8>) {
+    let mut rows = Vec::new();
+    let mut index = Vec::new();
+    for bucket in 0..100_000_000 / BUCKET_SIZE {
+        index.extend(index_value(rows.len()).to_le_bytes());
+        let mut previous = bucket * BUCKET_SIZE;
+        let entries: Vec<_> = records.range(previous..previous + BUCKET_SIZE).collect();
+        if entries.is_empty() {
+            continue;
+        }
+        let runs = entries.chunk_by(|(_, left), (_, right)| left.city_key() == right.city_key());
+        let mut raw = Vec::new();
+        put(runs.clone().count(), &mut raw);
+        for run in runs {
+            put(cities[&run[0].1.city_key()], &mut raw);
+            put(run.len(), &mut raw);
+            for &(cep, record) in run {
+                put(*cep - previous, &mut raw);
+                put(
+                    streets.get(record.street.as_str()).copied().unwrap_or(0),
+                    &mut raw,
+                );
+                put(
+                    hoods.get(record.hood.as_str()).copied().unwrap_or(0),
+                    &mut raw,
+                );
+                previous = *cep;
+            }
+        }
+        rows.extend(compress(&raw));
+    }
+    index.extend(index_value(rows.len()).to_le_bytes());
+    (rows, index)
+}
+
+fn encode_cities(cities: &BTreeMap<CityKey<'_>, usize>) -> Vec<u8> {
+    let mut raw = Vec::new();
+    put(cities.len(), &mut raw);
+    for &(city, state, ibge, ddd) in cities.keys() {
+        for text in [city, state] {
+            put(text.len(), &mut raw);
+            raw.extend(text.as_bytes());
+        }
+        put(ibge as usize, &mut raw);
+        raw.push(ddd);
+    }
+    raw
+}
+
+fn encode_names(
+    streets: &BTreeMap<&str, usize>,
+    hoods: &BTreeMap<&str, usize>,
+) -> (Vec<u8>, Vec<u8>) {
+    const CHUNK: usize = 16_384;
+    let mut names = Vec::new();
+    let mut index = Vec::new();
+    for count in [
+        streets.len(),
+        hoods.len(),
+        streets.len().div_ceil(CHUNK),
+        hoods.len().div_ceil(CHUNK),
+    ] {
+        index.extend(index_value(count).to_le_bytes());
+    }
+    for set in [streets, hoods] {
+        index.extend(index_value(names.len()).to_le_bytes());
+        let keys: Vec<_> = set.keys().copied().collect();
+        for entries in keys.chunks(CHUNK) {
+            let mut raw = Vec::new();
+            put(entries.len(), &mut raw);
+            let mut previous: &[u8] = &[];
+            for name in entries {
+                let bytes = name.as_bytes();
+                let common = previous
+                    .iter()
+                    .zip(bytes)
+                    .take_while(|(a, b)| a == b)
+                    .count();
+                let suffix = &bytes[common..];
+                put(common, &mut raw);
+                put(suffix.len(), &mut raw);
+                raw.extend(suffix);
+                previous = bytes;
+            }
+            names.extend(compress(&raw));
+            index.extend(index_value(names.len()).to_le_bytes());
+        }
+    }
+    (names, index)
+}
+
+fn main() -> std::io::Result<()> {
+    let path = std::env::args()
+        .nth(1)
+        .expect("uso: measure <caminho-para-cep3.bin>");
+    let records = read_records(&fs::read(path)?);
+    let cities = ids(records.values().map(Record::city_key).collect());
+    let streets = ids(records
+        .values()
+        .map(|r| r.street.as_str())
+        .filter(|s| !s.is_empty())
+        .collect());
+    let hoods = ids(records
+        .values()
+        .map(|r| r.hood.as_str())
+        .filter(|s| !s.is_empty())
+        .collect());
+    let string_bytes = streets
+        .keys()
+        .chain(hoods.keys())
+        .map(|s| s.len() + 1)
+        .sum::<usize>()
+        + cities
+            .keys()
+            .map(|(city, state, _, _)| city.len() + state.len() + 1)
+            .sum::<usize>();
+    println!(
+        "records={} cities={} streets={} hoods={} stringbytes={string_bytes}",
+        records.len(),
+        cities.len(),
+        streets.len(),
+        hoods.len()
+    );
+
+    let (rows, row_index) = encode_rows(&records, &cities, &streets, &hoods);
+    let cities_raw = encode_cities(&cities);
+    let (names, name_index) = encode_names(&streets, &hoods);
+    fs::write("data/cities.zst", compress(&cities_raw))?;
+    fs::write("data/names.zst", &names)?;
+    fs::write("data/names.idx", &name_index)?;
+    fs::write("data/rows.zst", &rows)?;
+    fs::write("data/rows.idx", &row_index)?;
+    println!(
+        "cities_raw={} names_frames={} names_index={} row_frames={} row_index={}",
+        cities_raw.len(),
+        names.len(),
+        name_index.len(),
+        rows.len(),
+        row_index.len()
+    );
+    Ok(())
 }

@@ -1,9 +1,10 @@
 use std::collections::HashSet;
 
 use crate::codec::{text, u32at, varint};
-use crate::data::{NAMES, NAMES_INDEX, ROWS, ROW_INDEX};
+use crate::data::{NAMES, NAMES_INDEX};
 use crate::format::{format_row_fields, OutputFormat};
-use crate::lookup::{City, BUCKET_SIZE};
+use crate::lookup::City;
+use crate::rows::{bucket_count, decode_bucket, RowDecoder};
 use crate::stats::{city_matches, fold_ascii};
 
 #[derive(Debug, Default, Clone, Copy)]
@@ -132,28 +133,17 @@ pub fn search_ceps(
     };
 
     let mut out = Vec::new();
-    let buckets = (ROW_INDEX.len() / 4) - 1;
-    for b in 0..buckets {
-        let start = u32at(ROW_INDEX, b * 4);
-        let end = u32at(ROW_INDEX, (b + 1) * 4);
-        if start == end {
+    for bucket in 0..bucket_count() {
+        let Some(rows) = decode_bucket(bucket) else {
             continue;
-        }
-        let rows = zstd::stream::decode_all(&ROWS[start..end]).expect("valid zstd row bucket");
-        let mut q = 0;
-        let mut number = b * BUCKET_SIZE;
-        let runs = varint(&rows, &mut q);
-        for _ in 0..runs {
-            let city_id = varint(&rows, &mut q);
-            let cnt = varint(&rows, &mut q);
+        };
+        let mut decoder = RowDecoder::new(bucket, &rows);
+        while let Some((city_id, run)) = decoder.next_run() {
             let city_allowed = allowed_cities
                 .as_ref()
                 .is_none_or(|allowed| allowed.contains(&city_id));
             let match_all_in_city = q_folded.is_none() || query_city_ids.contains(&city_id);
-            for _ in 0..cnt {
-                number += varint(&rows, &mut q);
-                let street_id = varint(&rows, &mut q);
-                let hood_id = varint(&rows, &mut q);
+            for (number, street_id, hood_id) in run {
                 if city_allowed
                     && (match_all_in_city
                         || street_ids.contains(&street_id)

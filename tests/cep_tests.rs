@@ -7,7 +7,7 @@ use cep::{
 use std::io::Write;
 use std::process::{Command, Stdio};
 
-/// Deterministic SplitMix64 PRNG for zero-dependency property-based tests.
+/// Deterministic `SplitMix64` PRNG for zero-dependency property-based tests.
 struct Rng(u64);
 
 impl Rng {
@@ -20,7 +20,7 @@ impl Rng {
     }
 
     fn range(&mut self, upper: usize) -> usize {
-        (self.next() as usize) % upper
+        usize::try_from(self.next() % u64::try_from(upper).unwrap()).unwrap()
     }
 }
 
@@ -52,13 +52,13 @@ fn help_and_version_flags() {
         let (rc, out, err) = cli("cep", &[flag]);
         assert_eq!(rc, 0);
         assert_eq!(out, HELP_TEXT);
-        assert!(err.is_empty());
+        assert_eq!(err, "");
     }
     for flag in ["-v", "--version"] {
         let (rc, out, err) = cli("cep", &[flag]);
         assert_eq!(rc, 0);
         assert_eq!(out, format!("cep {VERSION}\n"));
-        assert!(err.is_empty());
+        assert_eq!(err, "");
     }
 }
 
@@ -83,7 +83,10 @@ fn parse_and_quote_and_format_edges() {
         "{\"cep\":\"123\",\"municipio\":null,\"uf\":null,\"codigoIbge\":null,\"ddd\":null,\"logradouro\":null,\"bairro\":null}"
     );
     assert!(format_null_with("123", OutputFormat::Pretty).contains("\n  \"cep\": \"123\""));
-    assert_eq!(format_null_with("123", OutputFormat::Tsv), "123\t\t\t\t\t\t");
+    assert_eq!(
+        format_null_with("123", OutputFormat::Tsv),
+        "123\t\t\t\t\t\t"
+    );
     assert_eq!(format_null_with("123", OutputFormat::Csv), "123,,,,,,");
 
     // Prefix edges
@@ -106,7 +109,7 @@ fn parse_and_quote_and_format_edges() {
     let mut err = Vec::new();
     let rc = run_lookup(&["01001001".to_owned()], &mut out, &mut err);
     assert_eq!(rc, 0);
-    assert!(err.is_empty());
+    assert_eq!(err, b"");
     assert!(String::from_utf8(out).unwrap().contains("01001001"));
 }
 
@@ -156,35 +159,35 @@ fn cli_rejects_invalid_server_options_and_occupied_port() {
 fn cli_modes_and_errors() {
     let (rc, out, err) = cli("cep", &["-e"]);
     assert_eq!(rc, 1);
-    assert!(out.is_empty());
-    assert!(err.is_empty());
+    assert_eq!(out, "");
+    assert_eq!(err, "");
 
     let (rc, out, err) = cli("cep", &["--exists"]);
     assert_eq!(rc, 1);
-    assert!(out.is_empty());
-    assert!(err.is_empty());
+    assert_eq!(out, "");
+    assert_eq!(err, "");
 
     let (rc, out, err) = cli("cep", &[]);
     assert_eq!(rc, 1);
-    assert!(out.is_empty());
+    assert_eq!(out, "");
     assert_eq!(err, "CEP deve ter oito dígitos (hífen opcional)\n");
 
     let (rc, out, err) = cli("/usr/local/bin/cep-exists", &["01001001", "86130387"]);
     assert_eq!(rc, 0);
-    assert!(out.is_empty());
-    assert!(err.is_empty());
+    assert_eq!(out, "");
+    assert_eq!(err, "");
 
     let (rc, out, err) = cli("cep", &["--exists", "01001001", "99999999", "abc"]);
     assert_eq!(rc, 1);
     assert_eq!(out, "99999999\nabc\n");
-    assert!(err.is_empty());
+    assert_eq!(err, "");
 
     let (rc, out, err) = cli(
         "cep",
         &["01001001", "01001-002", "99999999", "123", "86130387"],
     );
     assert_eq!(rc, 1);
-    assert!(err.is_empty());
+    assert_eq!(err, "");
     let lines: Vec<&str> = out.lines().collect();
     assert_eq!(lines.len(), 5);
     assert!(lines[0].contains("\"Praça da Sé\""));
@@ -195,7 +198,7 @@ fn cli_modes_and_errors() {
     let (rc, out, err) = cli("cep", &["01001001", "50100001"]);
     assert_eq!(rc, 0);
     assert_eq!(out.lines().count(), 2);
-    assert!(err.is_empty());
+    assert_eq!(err, "");
 
     // Error branches for cidades, search, prefix, limit
     for bad_args in [
@@ -237,18 +240,21 @@ fn cli_formats_prefix_and_city_filters() {
 
     let (rc, pref, err) = cli("cep", &["--prefix", "01001", "--limit", "5"]);
     assert_eq!(rc, 0);
-    assert!(err.is_empty());
+    assert_eq!(err, "");
     let lines: Vec<&str> = pref.lines().collect();
     assert_eq!(lines.len(), 5);
     assert!(lines[0].contains("\"01001"));
 
     let (rc, _, err) = cli("cep", &["--prefix", "abc"]);
     assert_eq!(rc, 1);
-    assert!(!err.is_empty());
+    assert_ne!(err, "");
 
-    let (rc, out, err) = cli("cep", &["cidades", "--uf", "PR", "--ddd", "44", "--q", "maringa"]);
+    let (rc, out, err) = cli(
+        "cep",
+        &["cidades", "--uf", "PR", "--ddd", "44", "--q", "maringa"],
+    );
     assert_eq!(rc, 0);
-    assert!(err.is_empty());
+    assert_eq!(err, "");
     let val: serde_json::Value = serde_json::from_str(&out).unwrap();
     let arr = val.as_array().unwrap();
     assert_eq!(arr.len(), 1);
@@ -256,41 +262,44 @@ fn cli_formats_prefix_and_city_filters() {
 
     let (rc, out, err) = cli("cep", &["cidades", "--ibge", "3550308"]);
     assert_eq!(rc, 0);
-    assert!(err.is_empty());
+    assert_eq!(err, "");
     let sp: serde_json::Value = serde_json::from_str(&out).unwrap();
     assert_eq!(sp["municipio"], "São Paulo");
     assert_eq!(sp["ddd"], 11);
 
     let (rc, _, err) = cli("cep", &["cidades", "--ibge", "9999999"]);
     assert_eq!(rc, 1);
-    assert!(!err.is_empty());
+    assert_ne!(err, "");
 }
 
 #[test]
 fn real_binary_smoke_and_stdin() {
     let exe = env!("CARGO_BIN_EXE_cep");
 
-    let h = Command::new(exe).arg("--help").output().unwrap();
-    assert_eq!(h.status.code(), Some(0));
-    assert_eq!(String::from_utf8(h.stdout).unwrap(), HELP_TEXT);
+    let help = Command::new(exe).arg("--help").output().unwrap();
+    assert_eq!(help.status.code(), Some(0));
+    assert_eq!(String::from_utf8(help.stdout).unwrap(), HELP_TEXT);
 
-    let v = Command::new(exe).arg("--version").output().unwrap();
-    assert_eq!(v.status.code(), Some(0));
-    assert_eq!(String::from_utf8(v.stdout).unwrap(), format!("cep {VERSION}\n"));
+    let version = Command::new(exe).arg("--version").output().unwrap();
+    assert_eq!(version.status.code(), Some(0));
+    assert_eq!(
+        String::from_utf8(version.stdout).unwrap(),
+        format!("cep {VERSION}\n")
+    );
 
-    let e = Command::new(exe)
+    let exists = Command::new(exe)
         .args(["--exists", "01001001", "99999999"])
         .output()
         .unwrap();
-    assert_eq!(e.status.code(), Some(1));
-    assert_eq!(String::from_utf8(e.stdout).unwrap(), "99999999\n");
+    assert_eq!(exists.status.code(), Some(1));
+    assert_eq!(String::from_utf8(exists.stdout).unwrap(), "99999999\n");
 
-    let l = Command::new(exe)
+    let lookup = Command::new(exe)
         .args(["01001001", "86130387"])
         .output()
         .unwrap();
-    assert_eq!(l.status.code(), Some(0));
-    assert_eq!(String::from_utf8(l.stdout).unwrap().lines().count(), 2);
+    assert_eq!(lookup.status.code(), Some(0));
+    assert_eq!(String::from_utf8(lookup.stdout).unwrap().lines().count(), 2);
 
     // Pipe via implicit stdin (with blank line)
     let mut child = Command::new(exe)
@@ -317,22 +326,27 @@ fn real_binary_smoke_and_stdin() {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    child.stdin.as_mut().unwrap().write_all(b"01001001\n").unwrap();
+    child
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all(b"01001001\n")
+        .unwrap();
     let out = child.wait_with_output().unwrap();
     assert_eq!(out.status.code(), Some(0));
     assert_eq!(String::from_utf8(out.stdout).unwrap().lines().count(), 1);
 
-    let s = Command::new(exe).arg("stats").output().unwrap();
-    assert_eq!(s.status.code(), Some(0));
-    assert!(s.stderr.is_empty());
-    let s_val: serde_json::Value = serde_json::from_slice(&s.stdout).unwrap();
+    let stats = Command::new(exe).arg("stats").output().unwrap();
+    assert_eq!(stats.status.code(), Some(0));
+    assert_eq!(stats.stderr, b"");
+    let s_val: serde_json::Value = serde_json::from_slice(&stats.stdout).unwrap();
     assert_eq!(s_val["totalCities"], 5571);
     assert_eq!(s_val["totalStates"], 27);
 
-    let c = Command::new(exe).arg("cidades").output().unwrap();
-    assert_eq!(c.status.code(), Some(0));
-    assert!(c.stderr.is_empty());
-    let c_val: serde_json::Value = serde_json::from_slice(&c.stdout).unwrap();
+    let cities = Command::new(exe).arg("cidades").output().unwrap();
+    assert_eq!(cities.status.code(), Some(0));
+    assert_eq!(cities.stderr, b"");
+    let c_val: serde_json::Value = serde_json::from_slice(&cities.stdout).unwrap();
     assert_eq!(c_val.as_array().unwrap().len(), 5571);
 }
 
@@ -344,17 +358,17 @@ fn cli_stats_and_cidades_match_core_helpers() {
 
     let (rc_s, out_s, err_s) = cli("cep", &["stats"]);
     assert_eq!(rc_s, 0);
-    assert!(err_s.is_empty());
+    assert_eq!(err_s, "");
     assert_eq!(out_s, format!("{expected_stats}\n"));
 
     let (rc_c, out_c, err_c) = cli("cep", &["cidades"]);
     assert_eq!(rc_c, 0);
-    assert!(err_c.is_empty());
+    assert_eq!(err_c, "");
     assert_eq!(out_c, format!("{expected_cidades}\n"));
 
     let (rc_ex, out_ex, err_ex) = cli("cep-exists", &["stats", "cidades"]);
     assert_eq!(rc_ex, 1);
-    assert!(err_ex.is_empty());
+    assert_eq!(err_ex, "");
     assert_eq!(out_ex, "stats\ncidades\n");
 }
 
@@ -362,7 +376,7 @@ fn cli_stats_and_cidades_match_core_helpers() {
 fn text_search_with_filters_and_edges() {
     let (rc, out, err) = cli("cep", &["search", "Praca da Se", "--limit", "5"]);
     assert_eq!(rc, 0);
-    assert!(err.is_empty());
+    assert_eq!(err, "");
     assert!(out.contains("01001001") || out.contains("Praça da Sé"));
 
     let (rc, out, err) = cli(
@@ -373,32 +387,44 @@ fn text_search_with_filters_and_edges() {
         ],
     );
     assert_eq!(rc, 0);
-    assert!(err.is_empty());
+    assert_eq!(err, "");
     assert_eq!(out.lines().count(), 3);
 
     let (rc, out, err) = cli("cep", &["search", "Praca da Se", "--csv", "--limit", "1"]);
     assert_eq!(rc, 0);
-    assert!(err.is_empty());
+    assert_eq!(err, "");
     assert_eq!(out.lines().count(), 1);
 
-    let (rc, out, err) = cli("cep", &["search", "Praca da Se", "--pretty", "--limit", "1"]);
+    let (rc, out, err) = cli(
+        "cep",
+        &["search", "Praca da Se", "--pretty", "--limit", "1"],
+    );
     assert_eq!(rc, 0);
-    assert!(err.is_empty());
+    assert_eq!(err, "");
     assert!(out.contains("\n  \"cep\":"));
 
     let (rc, out, err) = cli("cep", &["search", "--ibge", "3550308", "--limit", "2"]);
     assert_eq!(rc, 0);
-    assert!(err.is_empty());
+    assert_eq!(err, "");
     assert_eq!(out.lines().count(), 2);
 
     let (rc, _, err) = cli("cep", &["search"]);
     assert_eq!(rc, 1);
-    assert!(!err.is_empty());
+    assert_ne!(err, "");
 
     // Core search edge branches
     let (dict, cities) = load_cities();
-    assert!(search_ceps(&SearchFilter::default(), &dict, &cities, 5, OutputFormat::Json).is_empty());
-    assert!(
+    assert_eq!(
+        search_ceps(
+            &SearchFilter::default(),
+            &dict,
+            &cities,
+            5,
+            OutputFormat::Json
+        ),
+        Vec::<String>::new()
+    );
+    assert_eq!(
         search_ceps(
             &SearchFilter {
                 query: Some("Se"),
@@ -408,10 +434,10 @@ fn text_search_with_filters_and_edges() {
             &cities,
             0,
             OutputFormat::Json
-        )
-        .is_empty()
+        ),
+        Vec::<String>::new()
     );
-    assert!(
+    assert_eq!(
         search_ceps(
             &SearchFilter {
                 uf: Some("ZZ"),
@@ -421,10 +447,10 @@ fn text_search_with_filters_and_edges() {
             &cities,
             5,
             OutputFormat::Json
-        )
-        .is_empty()
+        ),
+        Vec::<String>::new()
     );
-    assert!(
+    assert_eq!(
         search_ceps(
             &SearchFilter {
                 query: Some("zzzzqqqqnonexistent"),
@@ -434,8 +460,8 @@ fn text_search_with_filters_and_edges() {
             &cities,
             5,
             OutputFormat::Json
-        )
-        .is_empty()
+        ),
+        Vec::<String>::new()
     );
     // Query matching single rare CEP finishes full bucket loop
     let rare = search_ceps(
@@ -448,35 +474,39 @@ fn text_search_with_filters_and_edges() {
         50,
         OutputFormat::Json,
     );
-    assert!(!rare.is_empty());
+    assert_ne!(rare, Vec::<String>::new());
 }
 
 #[test]
 fn fixture_one_cep_per_city_matches_exact_json() {
     let fixture = load_fixture();
     let (_dict, cities) = load_cities();
-    assert_eq!(fixture.len(), cities.len(), "expected exactly 1 CEP per city");
+    assert_eq!(
+        fixture.len(),
+        cities.len(),
+        "expected exactly 1 CEP per city"
+    );
 
     let ceps: Vec<String> = fixture.iter().map(|(c, _)| c.clone()).collect();
     let mut ex_out = Vec::new();
     let mut ex_err = Vec::new();
     let rc_ex = run_cli("cep-exists", &ceps, &mut ex_out, &mut ex_err);
     assert_eq!(rc_ex, 0);
-    assert!(ex_out.is_empty());
-    assert!(ex_err.is_empty());
+    assert_eq!(ex_out, b"");
+    assert_eq!(ex_err, b"");
 
     let mut lk_out = Vec::new();
     let mut lk_err = Vec::new();
     let rc_lk = run_cli("cep", &ceps, &mut lk_out, &mut lk_err);
     assert_eq!(rc_lk, 0);
-    assert!(lk_err.is_empty());
+    assert_eq!(lk_err, b"");
 
     let got_lines: Vec<&str> = std::str::from_utf8(&lk_out).unwrap().lines().collect();
     assert_eq!(got_lines.len(), fixture.len());
     for ((cep, expected), got) in fixture.iter().zip(got_lines.iter()) {
         assert_eq!(*got, expected.as_str(), "mismatch for city CEP {cep}");
     }
-    assert!(!text(&load_cities().0, cities[0].municipio).is_empty());
+    assert_ne!(text(&load_cities().0, cities[0].municipio), "");
 }
 
 #[test]
@@ -491,10 +521,10 @@ fn prop_bitmap_matches_lookup_and_exists() {
         assert_eq!(ex, row_found, "bitmap vs rows mismatch for {s}");
 
         let (rc, out, err) = cli("cep", &["-e", &s]);
-        assert!(err.is_empty());
+        assert_eq!(err, "");
         if ex {
             assert_eq!(rc, 0);
-            assert!(out.is_empty());
+            assert_eq!(out, "");
         } else {
             assert_eq!(rc, 1);
             assert_eq!(out, format!("{s}\n"));
@@ -546,7 +576,7 @@ fn prop_quote_round_trips_valid_json_string() {
         let len = rng.range(40);
         let mut s = String::new();
         for _ in 0..len {
-            s.push(rng.range(128) as u8 as char);
+            s.push(char::from(u8::try_from(rng.range(128)).unwrap()));
         }
         let q = quote(&s);
         assert!(q.starts_with('"') && q.ends_with('"'));
@@ -609,8 +639,8 @@ fn prop_random_multi_cep_batches() {
         let mut ex_args = vec!["--exists"];
         ex_args.extend(refs.iter().copied());
         let (rc_e, out_e, err_e) = cli("cep", &ex_args);
-        assert!(err_e.is_empty());
-        assert_eq!(rc_e, if expected_invalid.is_empty() { 0 } else { 1 });
+        assert_eq!(err_e, "");
+        assert_eq!(rc_e, i32::from(!expected_invalid.is_empty()));
         let expected_out = if expected_invalid.is_empty() {
             String::new()
         } else {
@@ -619,8 +649,8 @@ fn prop_random_multi_cep_batches() {
         assert_eq!(out_e, expected_out);
 
         let (rc_l, out_l, err_l) = cli("cep", &refs);
-        assert!(err_l.is_empty());
-        assert_eq!(rc_l, if expected_invalid.is_empty() { 0 } else { 1 });
+        assert_eq!(err_l, "");
+        assert_eq!(rc_l, i32::from(!expected_invalid.is_empty()));
         assert_eq!(out_l.lines().count(), batch_len);
     }
 }
