@@ -78,8 +78,8 @@ Auditoria de dependências (`cargo-audit`):
 Benchmarks incluídos:
 
 ```sh
-python3 scripts/bench_history.py
-python3 scripts/bench_server.py --workers 4 --requests 1000
+bun scripts/bench_history.ts
+bun scripts/bench_server.ts --workers 4 --requests 1000
 ```
 
 ## Atualização da base

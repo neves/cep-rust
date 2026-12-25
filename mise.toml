@@ -1,6 +1,6 @@
 [tools]
 rust = "stable"
-python = "3.14"
+bun = "latest"
 cargo-audit = "latest"
 zstd = "latest"
 
@@ -26,11 +26,11 @@ run = "./scripts/audit.sh"
 
 [tasks.bench]
 description = "Benchmark CLI against noop and append to bench_history.jsonl"
-run = "python3 scripts/bench_history.py"
+run = "bun scripts/bench_history.ts"
 
 [tasks.bench-server]
 description = "Benchmark HTTP server throughput and latency"
-run = "python3 scripts/bench_server.py --workers 4 --requests 1000"
+run = "bun scripts/bench_server.ts --workers 4 --requests 1000"
 
 [tasks.serve]
 description = "Run the REST API server locally"

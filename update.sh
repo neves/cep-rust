@@ -13,5 +13,5 @@ if [ ! -f "$cep3" ]; then
 fi
 cd "$root"
 cargo run --release --example measure -- "$cep3"
-python3 scripts/generate_bitmap.py
+bun scripts/generate_bitmap.ts
 cargo build --release

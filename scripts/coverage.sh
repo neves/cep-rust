@@ -31,19 +31,19 @@ cd "$ROOT"
 # Collect only the exact executables produced for this run (no stale binaries).
 BINS_FILE="$OUT_DIR/bins.txt"
 cargo test --offline --tests --no-run --message-format=json \
-  | python3 -c '
-import json, sys
-seen = set()
-for line in sys.stdin:
-    try:
-        msg = json.loads(line)
-    except json.JSONDecodeError:
-        continue
-    if msg.get("reason") == "compiler-artifact" and msg.get("executable"):
-        exe = msg["executable"]
-        if exe not in seen:
-            seen.add(exe)
-            print(exe)
+  | bun -e '
+const text = await new Response(Bun.stdin.stream()).text();
+const seen = new Set();
+for (const line of text.split("\n")) {
+  if (!line.trim()) continue;
+  try {
+    const msg = JSON.parse(line);
+    if (msg.reason === "compiler-artifact" && msg.executable && !seen.has(msg.executable)) {
+      seen.add(msg.executable);
+      console.log(msg.executable);
+    }
+  } catch {}
+}
 ' > "$BINS_FILE"
 
 cargo test --offline --tests
@@ -69,31 +69,33 @@ IGNORE_REGEX='(/\.cargo/|/tmp/cargo-home/|rustc/|/tests/|build\.rs|examples/)'
   --instr-profile="$OUT_DIR/coverage.profdata" \
   --ignore-filename-regex="$IGNORE_REGEX" \
   "${OBJECTS[@]}" \
-  | python3 -c '
-import json, sys
+  | bun -e '
+const data = JSON.parse(await new Response(Bun.stdin.stream()).text()).data[0];
+const minTotalLines = 98.0;
+const errors = [];
 
-data = json.load(sys.stdin)["data"][0]
-min_total_lines = 98.0
-errors = []
+const totalLines = data.totals.lines.percent;
+if (totalLines < minTotalLines) {
+  errors.push(`TOTAL lines ${totalLines.toFixed(2)}% < ${minTotalLines.toFixed(2)}%`);
+}
 
-total_lines = data["totals"]["lines"]["percent"]
-if total_lines < min_total_lines:
-    errors.append(f"TOTAL lines {total_lines:.2f}% < {min_total_lines:.2f}%")
+for (const f of data.files) {
+  if (f.filename.includes("crates/cep-core/")) {
+    for (const metric of ["regions", "functions", "lines"]) {
+      const m = f.summary[metric];
+      const missed = m.count - m.covered;
+      if (missed > 0) {
+        errors.push(`${f.filename}: ${metric} ${m.percent.toFixed(2)}% (${missed} missed)`);
+      }
+    }
+  }
+}
 
-for f in data["files"]:
-    name = f["filename"]
-    if "crates/cep-core/" in name:
-        for metric in ("regions", "functions", "lines"):
-            missed = f["summary"][metric]["count"] - f["summary"][metric]["covered"]
-            if missed > 0:
-                pct = f["summary"][metric]["percent"]
-                errors.append(f"{name}: {metric} {pct:.2f}% ({missed} missed)")
+if (errors.length > 0) {
+  console.error("Cobertura abaixo do mínimo exigido:");
+  for (const e of errors) console.error(`  - ${e}`);
+  process.exit(1);
+}
 
-if errors:
-    print("Cobertura abaixo do mínimo exigido:", file=sys.stderr)
-    for e in errors:
-        print(f"  - {e}", file=sys.stderr)
-    sys.exit(1)
-
-print(f"Cobertura OK: cep-core 100.00%, total lines {total_lines:.2f}% (>= {min_total_lines:.2f}%)")
+console.log(`Cobertura OK: cep-core 100.00%, total lines ${totalLines.toFixed(2)}% (>= ${minTotalLines.toFixed(2)}%)`);
 '
