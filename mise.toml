@@ -2,7 +2,10 @@
 rust = "stable"
 bun = "latest"
 cargo-audit = "latest"
-zstd = "latest"
+cargo-deny = "0.22.3"
+"github:bnjbvr/cargo-machete" = "0.10.1"
+shellcheck = "latest"
+actionlint = "1.7.12"
 
 [tasks.build]
 description = "Compile release binary"
@@ -14,7 +17,56 @@ run = "cargo build --release --no-default-features"
 
 [tasks.test]
 description = "Run workspace tests"
-run = "cargo test"
+run = [
+  "cargo test --locked --workspace",
+  "cargo test --locked -p cep --no-default-features",
+]
+
+[tasks.check-fast]
+description = "Check formatting, compilation, Clippy, shell scripts and workflows"
+run = [
+  "cargo fmt --all -- --check",
+  "cargo check --locked --workspace --all-targets",
+  "cargo check --locked -p cep --no-default-features --all-targets",
+  "cargo clippy --locked --workspace --all-targets -- -D warnings",
+  "cargo clippy --locked -p cep --no-default-features --all-targets -- -D warnings",
+  "shellcheck scripts/*.sh update.sh",
+  "actionlint",
+  "bun test scripts/check.test.ts",
+]
+
+[tasks.check-security]
+description = "Audit vulnerabilities, dependency sources, licenses and unused crates"
+run = "./scripts/check-security.sh"
+
+[tasks.check-data]
+description = "Validate embedded indexes and reproduce generated data"
+run = "./scripts/check-data.sh"
+
+[tasks.check-perf]
+description = "Measure release size, CLI performance and HTTP throughput without updating history"
+run = [
+  "cargo build --locked --release",
+  "bun scripts/bench_history.ts --no-record",
+  "bun scripts/bench_server.ts --workers 4 --requests 1000",
+]
+
+[tasks.check]
+description = "Run affected checks locally, or all checks in CI"
+run = "bun scripts/check.ts"
+
+[tasks.check-full]
+description = "Run all required checks without reusing previous results"
+run = "bun scripts/check.ts --full"
+
+[tasks.check-docs]
+description = "Test documentation and reject rustdoc warnings in both configurations"
+run = [
+  "cargo test --locked --workspace --doc",
+  "cargo test --locked -p cep --no-default-features --doc",
+  "RUSTDOCFLAGS='-D warnings' cargo doc --locked --workspace --no-deps",
+  "RUSTDOCFLAGS='-D warnings' cargo doc --locked -p cep --no-default-features --no-deps",
+]
 
 [tasks.coverage]
 description = "Require 100% LLVM line, function and region coverage across the workspace"

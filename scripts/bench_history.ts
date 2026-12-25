@@ -104,7 +104,9 @@ function cepVersion(): string {
 }
 
 function measureRssKib(cmd: string[]): number {
-  const proc = Bun.spawnSync(["/usr/bin/time", "-l", ...cmd], {
+  const mac = process.platform === "darwin";
+  const flags = mac ? ["-l"] : ["-f", "%M maximum resident set size"];
+  const proc = Bun.spawnSync(["/usr/bin/time", ...flags, ...cmd], {
     stdout: "ignore",
     stderr: "pipe",
   });
@@ -113,8 +115,8 @@ function measureRssKib(cmd: string[]): number {
   }
   const stderr = proc.stderr.toString();
   const match = stderr.match(/(\d+)\s+maximum resident set size/);
-  if (!match) return 0;
-  return Number(match[1]) / 1024;
+  if (!match) throw new Error("Cannot parse RSS from /usr/bin/time");
+  return Number(match[1]) / (mac ? 1024 : 1);
 }
 
 function measure(

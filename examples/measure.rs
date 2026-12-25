@@ -1,5 +1,9 @@
 //! Convert the legacy CEP3 archive to the embedded lookup tables.
 
+#[cfg(test)]
+#[path = "measure/data_integrity.rs"]
+mod data_integrity;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::Read;

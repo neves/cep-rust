@@ -1,10 +1,12 @@
 #!/usr/bin/env bun
 /** Build a 3-level POPCNT-ranked exact bitmap (blk=8/512) of existing CEPs. */
-import { readFileSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { parseArgs } from "util";
 
-const SCRIPT_DIR = dirname(resolve(import.meta.path));
-const DATA_DIR = resolve(SCRIPT_DIR, "..", "data");
+const { values } = parseArgs({
+  args: Bun.argv.slice(2),
+  options: { check: { type: "boolean" } },
+});
+const dataDir = `${import.meta.dir}/../data`;
 
 const CHECKPOINT_WORDS = 16; // 1 u32 rank checkpoint per 16 u64 words (1024 bits)
 const L0_WORDS = Math.floor((100_000_000 + 8 * 64 * 64 - 1) / (8 * 64 * 64)); // 3052
@@ -13,23 +15,12 @@ function readVarint(buf: Uint8Array, p: number): [number, number] {
   let n = 0;
   let shift = 0;
   while (true) {
+    if (p >= buf.length || shift > 49) throw new Error("Invalid row varint");
     const b = buf[p++]!;
     n += (b & 127) * 2 ** shift;
     if (b < 128) return [n, p];
     shift += 7;
   }
-}
-
-function zdec(blob: Uint8Array): Uint8Array {
-  const proc = Bun.spawnSync(["zstd", "-d", "-q", "-c"], {
-    stdin: blob,
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  if (proc.exitCode !== 0) {
-    throw new Error(`zstd failed: ${proc.stderr.toString()}`);
-  }
-  return proc.stdout;
 }
 
 function popcount64(x: bigint): number {
@@ -52,10 +43,14 @@ function buildCheckpoints(words: bigint[]): number[] {
   return cps;
 }
 
-function main(): void {
-  const ridxBuf = readFileSync(join(DATA_DIR, "rows.idx"));
-  const ridx = new DataView(ridxBuf.buffer, ridxBuf.byteOffset, ridxBuf.byteLength);
-  const rblob = readFileSync(join(DATA_DIR, "rows.zst"));
+async function main(): Promise<void> {
+  const ridxBuf = await Bun.file(`${dataDir}/rows.idx`).bytes();
+  const ridx = new DataView(
+    ridxBuf.buffer,
+    ridxBuf.byteOffset,
+    ridxBuf.byteLength,
+  );
+  const rblob = await Bun.file(`${dataDir}/rows.zst`).bytes();
 
   const l2Map = new Map<number, number>();
   let totalCeps = 0;
@@ -66,11 +61,10 @@ function main(): void {
     const e = ridx.getUint32((b + 1) * 4, true);
     if (s === e) continue;
 
-    const raw = zdec(rblob.subarray(s, e));
-    let q = 0;
+    const raw = Bun.zstdDecompressSync(rblob.subarray(s, e));
+    const [runs, start] = readVarint(raw, 0);
+    let q = start;
     let num = b * 100_000;
-    let runs: number;
-    [runs, q] = readVarint(raw, q);
 
     for (let r = 0; r < runs; r++) {
       [, q] = readVarint(raw, q);
@@ -120,12 +114,23 @@ function main(): void {
   const r1 = buildCheckpoints(l1Words);
 
   const totalBytes =
-    5 * 4 + r0.length * 4 + r1.length * 4 + l0Words.length * 8 + l1Words.length * 8 + l2Bytes.length;
+    5 * 4 +
+    r0.length * 4 +
+    r1.length * 4 +
+    l0Words.length * 8 +
+    l1Words.length * 8 +
+    l2Bytes.length;
   const out = new ArrayBuffer(totalBytes);
   const view = new DataView(out);
   let off = 0;
 
-  for (const n of [l0Words.length, l1Words.length, r0.length, r1.length, l2Bytes.length]) {
+  for (const n of [
+    l0Words.length,
+    l1Words.length,
+    r0.length,
+    r1.length,
+    l2Bytes.length,
+  ]) {
     view.setUint32(off, n, true);
     off += 4;
   }
@@ -147,8 +152,14 @@ function main(): void {
   }
   new Uint8Array(out, off).set(l2Bytes);
 
-  const outPath = join(DATA_DIR, "bitmap.bin");
-  writeFileSync(outPath, new Uint8Array(out));
+  const bitmap = Bun.file(`${dataDir}/bitmap.bin`);
+  if (values.check) {
+    if (!Bun.deepEquals(await bitmap.bytes(), new Uint8Array(out))) {
+      throw new Error("bitmap.bin does not match the indexed CEPs");
+    }
+  } else {
+    await Bun.write(bitmap, out);
+  }
 
   console.log(`CEPs indexed: ${totalCeps.toLocaleString("en-US")}`);
   console.log(
@@ -156,4 +167,4 @@ function main(): void {
   );
 }
 
-main();
+await main();

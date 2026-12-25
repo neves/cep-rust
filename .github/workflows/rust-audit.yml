@@ -1,18 +1,6 @@
 name: Rust Audit
 
 on:
-  push:
-    paths:
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "crates/*/Cargo.toml"
-      - ".github/workflows/rust-audit.yml"
-  pull_request:
-    paths:
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "crates/*/Cargo.toml"
-      - ".github/workflows/rust-audit.yml"
   schedule:
     - cron: "0 8 * * 1"
   workflow_dispatch:

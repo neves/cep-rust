@@ -3,22 +3,31 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OUT_DIR="${COVERAGE_DIR:-$ROOT/target/coverage}"
-mkdir -p "$OUT_DIR"
-rm -f "$OUT_DIR"/*.profraw "$OUT_DIR"/coverage.profdata
-
-# Locate LLVM 23 tools (Apple xcrun llvm-profdata expects an older profraw version).
+# Prefer the LLVM tools shipped with the active Rust toolchain.
+host=$(rustc -vV | sed -n 's/^host: //p')
+rust_bin="$(rustc --print sysroot)/lib/rustlib/$host/bin"
 if [[ -n "${LLVM_BIN:-}" ]]; then
   BIN_DIR="$LLVM_BIN"
+elif [[ -x "$rust_bin/llvm-profdata" ]]; then
+  BIN_DIR="$rust_bin"
 elif [[ -x /opt/homebrew/opt/llvm/bin/llvm-profdata ]]; then
   BIN_DIR="/opt/homebrew/opt/llvm/bin"
-elif [[ -x /opt/homebrew/Cellar/llvm/23.1.6/bin/llvm-profdata ]]; then
-  BIN_DIR="/opt/homebrew/Cellar/llvm/23.1.6/bin"
 else
   BIN_DIR="$(dirname "$(command -v llvm-profdata)")"
 fi
 
 PROFDATA="$BIN_DIR/llvm-profdata"
 COV="$BIN_DIR/llvm-cov"
+
+if [[ "${1:-}" == "--tool-version" ]]; then
+  echo "$BIN_DIR"
+  "$PROFDATA" --version
+  "$COV" --version
+  exit
+fi
+
+mkdir -p "$OUT_DIR"
+rm -f "$OUT_DIR"/*.profraw "$OUT_DIR"/coverage.profdata
 
 # Keep concurrent builds with other feature sets from replacing the profiled CLI.
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$ROOT/target}/instrumented"
@@ -32,7 +41,7 @@ cd "$ROOT"
 
 # Collect only the exact executables produced for this run (no stale binaries).
 BINS_FILE="$OUT_DIR/bins.txt"
-cargo test --workspace --offline --tests --no-run --message-format=json \
+cargo test --locked --workspace --offline --tests --no-run --message-format=json \
   | bun -e '
 const text = await new Response(Bun.stdin.stream()).text();
 const seen = new Set();
@@ -48,7 +57,7 @@ for (const line of text.split("\n")) {
 }
 ' > "$BINS_FILE"
 
-cargo test --workspace --offline --tests
+cargo test --locked --workspace --offline --tests
 
 "$PROFDATA" merge -sparse "$OUT_DIR"/*.profraw -o "$OUT_DIR/coverage.profdata"
 
@@ -65,6 +74,8 @@ COV_ARGS=(
 )
 
 "$COV" report "${COV_ARGS[@]}"
+# JavaScript template literals must reach Bun without shell expansion.
+# shellcheck disable=SC2016
 "$COV" export --summary-only "${COV_ARGS[@]}" \
   | bun -e '
 const data = JSON.parse(await new Response(Bun.stdin.stream()).text()).data[0];

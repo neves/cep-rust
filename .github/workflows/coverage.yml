@@ -1,4 +1,4 @@
-name: Rust Coverage
+name: Workspace checks
 
 on:
   push:
@@ -10,18 +10,28 @@ permissions:
   contents: read
 
 jobs:
-  coverage:
-    name: 100% workspace coverage
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
+  check:
+    name: Check (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-      - uses: oven-sh/setup-bun@v2
-      - name: Install matching LLVM tools
-        run: |
-          rustup toolchain install stable --profile minimal --component llvm-tools-preview
-          echo "RUSTUP_TOOLCHAIN=stable" >> "$GITHUB_ENV"
-          host=$(rustc +stable -vV | sed -n 's/^host: //p')
-          echo "LLVM_BIN=$(rustc +stable --print sysroot)/lib/rustlib/$host/bin" >> "$GITHUB_ENV"
-      - run: cargo fetch --locked
-      - run: ./scripts/coverage.sh
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@v3
+      - name: Install Rust components
+        run: mise exec -- rustup component add clippy rustfmt llvm-tools-preview
+      - run: mise run check-full
+
+  coverage:
+    name: 100% workspace coverage
+    needs: check
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require both platforms to pass
+        run: test "${{ needs.check.result }}" = success
