@@ -4,12 +4,12 @@ pub struct Text {
     pub len: u32,
 }
 
-#[inline(always)]
+#[must_use]
 pub fn u32at(data: &[u8], off: usize) -> usize {
     u32::from_le_bytes([data[off], data[off + 1], data[off + 2], data[off + 3]]) as usize
 }
 
-#[inline(always)]
+#[must_use]
 pub fn u64at(data: &[u8], off: usize) -> u64 {
     u64::from_le_bytes([
         data[off],
@@ -23,6 +23,7 @@ pub fn u64at(data: &[u8], off: usize) -> u64 {
     ])
 }
 
+#[must_use]
 pub fn parse_cep(arg: &str) -> Option<(usize, [u8; 8])> {
     let mut digits = [0u8; 8];
     let mut len = 0usize;
@@ -35,7 +36,7 @@ pub fn parse_cep(arg: &str) -> Option<(usize, [u8; 8])> {
             return None;
         }
         digits[len] = b;
-        n = n * 10 + (b - b'0') as usize;
+        n = n * 10 + usize::from(b - b'0');
         len += 1;
     }
     if len == 8 {
@@ -51,7 +52,7 @@ pub fn varint(data: &[u8], p: &mut usize) -> usize {
     loop {
         let b = data[*p];
         *p += 1;
-        n |= ((b & 127) as usize) << shift;
+        n |= usize::from(b & 127) << shift;
         if b < 128 {
             return n;
         }
@@ -59,6 +60,10 @@ pub fn varint(data: &[u8], p: &mut usize) -> usize {
     }
 }
 
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "embedded city dictionary fits well within u32"
+)]
 pub fn read_text(data: &[u8], p: &mut usize) -> Text {
     let len = varint(data, p);
     let r = Text {
@@ -69,6 +74,12 @@ pub fn read_text(data: &[u8], p: &mut usize) -> Text {
     r
 }
 
+/// Return a UTF-8 slice for `r` inside `data`.
+///
+/// # Panics
+/// Panics if `r` is out of bounds or not valid UTF-8.
+#[must_use]
 pub fn text(data: &[u8], r: Text) -> &str {
-    std::str::from_utf8(&data[r.start as usize..r.start as usize + r.len as usize]).unwrap()
+    std::str::from_utf8(&data[r.start as usize..r.start as usize + r.len as usize])
+        .expect("embedded dictionary contains valid UTF-8")
 }

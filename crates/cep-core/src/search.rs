@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use crate::codec::{text, u32at, varint};
 use crate::data::{NAMES, NAMES_INDEX, ROWS, ROW_INDEX};
 use crate::format::{format_row_fields, OutputFormat};
-use crate::lookup::City;
+use crate::lookup::{City, BUCKET_SIZE};
 use crate::stats::{city_matches, fold_ascii};
 
 #[derive(Debug, Default, Clone, Copy)]
@@ -16,6 +16,7 @@ pub struct SearchFilter<'a> {
 }
 
 impl SearchFilter<'_> {
+    #[must_use]
     pub fn has_city_filter(&self) -> bool {
         self.uf.is_some() || self.ddd.is_some() || self.cidade.is_some() || self.ibge.is_some()
     }
@@ -35,7 +36,7 @@ fn find_matching_name_ids(query_folded: &str, hood: bool) -> HashSet<usize> {
     for ch in 0..chunks {
         let start = u32at(NAMES_INDEX, base + ch * 4);
         let end = u32at(NAMES_INDEX, base + (ch + 1) * 4);
-        let raw = zstd::stream::decode_all(&NAMES[start..end]).unwrap();
+        let raw = zstd::stream::decode_all(&NAMES[start..end]).expect("valid zstd name chunk");
         let mut p = 0;
         let n = varint(&raw, &mut p);
         let mut prev = Vec::new();
@@ -45,7 +46,8 @@ fn find_matching_name_ids(query_folded: &str, hood: bool) -> HashSet<usize> {
             prev.truncate(common);
             prev.extend_from_slice(&raw[p..p + len]);
             p += len;
-            if fold_ascii(std::str::from_utf8(&prev).unwrap()).contains(query_folded) {
+            let name = std::str::from_utf8(&prev).expect("valid UTF-8 name");
+            if fold_ascii(name).contains(query_folded) {
                 matched.insert(id);
             }
             id += 1;
@@ -55,6 +57,10 @@ fn find_matching_name_ids(query_folded: &str, hood: bool) -> HashSet<usize> {
 }
 
 /// Stream-scan streets, neighborhoods, and city names with optional UF/DDD/city/IBGE filters.
+///
+/// # Panics
+/// Panics if the embedded zstd row or name data is corrupted.
+#[must_use]
 pub fn search_ceps(
     filter: &SearchFilter<'_>,
     dict: &[u8],
@@ -76,7 +82,7 @@ pub fn search_ceps(
         return Vec::new();
     }
 
-    let uf_upper = filter.uf.map(|u| u.to_ascii_uppercase());
+    let uf_upper = filter.uf.map(str::to_ascii_uppercase);
     let cidade_folded = filter.cidade.map(|c| fold_ascii(c.trim()));
 
     let allowed_cities: Option<HashSet<usize>> = if has_city_filter {
@@ -133,9 +139,9 @@ pub fn search_ceps(
         if start == end {
             continue;
         }
-        let rows = zstd::stream::decode_all(&ROWS[start..end]).unwrap();
+        let rows = zstd::stream::decode_all(&ROWS[start..end]).expect("valid zstd row bucket");
         let mut q = 0;
-        let mut number = b * 100000;
+        let mut number = b * BUCKET_SIZE;
         let runs = varint(&rows, &mut q);
         for _ in 0..runs {
             let city_id = varint(&rows, &mut q);

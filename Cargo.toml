@@ -2,6 +2,14 @@
 members = [".", "crates/cep-core", "crates/cep-http"]
 resolver = "2"
 
+[workspace.lints.rust]
+unsafe_code = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+redundant_clone = "warn"
+
 [package]
 name = "cep"
 version = "0.0.1"
@@ -19,6 +27,9 @@ cep-http = { path = "crates/cep-http", optional = true }
 flate2 = "1"
 serde_json = "1"
 zstd = "0.13"
+
+[lints]
+workspace = true
 
 [profile.release]
 opt-level = "z"

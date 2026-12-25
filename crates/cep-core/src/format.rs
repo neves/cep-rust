@@ -1,3 +1,5 @@
+use std::fmt::Write as _;
+
 use crate::codec::text;
 use crate::lookup::{lookup_name, lookup_row, City};
 
@@ -9,8 +11,10 @@ pub enum OutputFormat {
     Csv,
 }
 
+#[must_use]
 pub fn quote(s: &str) -> String {
-    let mut out = String::from("\"");
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
     for c in s.chars() {
         match c {
             '\"' => out.push_str("\\\""),
@@ -18,14 +22,17 @@ pub fn quote(s: &str) -> String {
             '\n' => out.push_str("\\n"),
             '\r' => out.push_str("\\r"),
             '\t' => out.push_str("\\t"),
-            c if c < ' ' => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c if c < ' ' => {
+                let _ = write!(out, "\\u{:04x}", c as u32);
+            }
             c => out.push(c),
         }
     }
-    out.push('\"');
+    out.push('"');
     out
 }
 
+#[must_use]
 pub fn csv_field(s: &str) -> String {
     if s.contains([',', '"', '\n', '\r']) {
         format!("\"{}\"", s.replace('"', "\"\""))
@@ -34,10 +41,12 @@ pub fn csv_field(s: &str) -> String {
     }
 }
 
+#[must_use]
 pub fn format_null(cep: &str) -> String {
     format_null_with(cep, OutputFormat::Json)
 }
 
+#[must_use]
 pub fn format_null_with(cep: &str, fmt: OutputFormat) -> String {
     match fmt {
         OutputFormat::Json => format!(
@@ -53,6 +62,7 @@ pub fn format_null_with(cep: &str, fmt: OutputFormat) -> String {
     }
 }
 
+#[must_use]
 pub fn format_row_fields(
     dict: &[u8],
     cities: &[City],
@@ -72,12 +82,10 @@ pub fn format_row_fields(
         OutputFormat::Json | OutputFormat::Pretty => {
             let logradouro = log_opt
                 .as_deref()
-                .map(quote)
-                .unwrap_or_else(|| "null".to_owned());
+                .map_or_else(|| "null".to_owned(), quote);
             let bairro = bai_opt
                 .as_deref()
-                .map(quote)
-                .unwrap_or_else(|| "null".to_owned());
+                .map_or_else(|| "null".to_owned(), quote);
             if fmt == OutputFormat::Json {
                 format!(
                     "{{\"cep\":{},\"municipio\":{},\"uf\":{},\"codigoIbge\":{},\"ddd\":{},\"logradouro\":{},\"bairro\":{}}}",
@@ -132,6 +140,10 @@ pub fn format_lookup_json(
     format_lookup_with(dict, cities, bucket_cache, cep, digits, OutputFormat::Json)
 }
 
+/// Format a lookup result for an existing CEP using the requested output format.
+///
+/// # Panics
+/// Panics if `cep` is not present in the embedded row data.
 pub fn format_lookup_with(
     dict: &[u8],
     cities: &[City],
@@ -140,6 +152,6 @@ pub fn format_lookup_with(
     digits: &str,
     fmt: OutputFormat,
 ) -> String {
-    let (ci, si, hi) = lookup_row(cep, bucket_cache).unwrap();
+    let (ci, si, hi) = lookup_row(cep, bucket_cache).expect("existing CEP must have a row");
     format_row_fields(dict, cities, digits, ci, si, hi, fmt)
 }

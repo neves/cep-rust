@@ -1,9 +1,10 @@
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 
 use crate::codec::{text, u32at, varint};
 use crate::data::{DB_UPDATED_AT, NAMES_INDEX, ROWS, ROW_INDEX, VERSION};
 use crate::format::quote;
-use crate::lookup::City;
+use crate::lookup::{City, BUCKET_SIZE};
 
 #[derive(Debug, Clone)]
 pub struct CityScan {
@@ -21,12 +22,14 @@ pub struct CityFilter<'a> {
 }
 
 impl CityFilter<'_> {
+    #[must_use]
     pub fn is_empty(&self) -> bool {
         self.uf.is_none() && self.ddd.is_none() && self.query.is_none() && self.ibge.is_none()
     }
 }
 
 /// Shared predicate used by both `cidades` filtering and `search` city filtering.
+#[must_use]
 pub fn city_matches(
     dict: &[u8],
     c: &City,
@@ -51,6 +54,10 @@ pub fn city_matches(
 }
 
 /// Single-pass scan over all compressed row buckets, shared by `/stats` and `/cidades`.
+///
+/// # Panics
+/// Panics if the embedded zstd row data is corrupted.
+#[must_use]
 pub fn scan_city_stats(city_count: usize) -> CityScan {
     let mut counts = vec![0usize; city_count];
     let mut min_cep: Vec<Option<usize>> = vec![None; city_count];
@@ -63,9 +70,9 @@ pub fn scan_city_stats(city_count: usize) -> CityScan {
         if start == end {
             continue;
         }
-        let rows = zstd::stream::decode_all(&ROWS[start..end]).unwrap();
+        let rows = zstd::stream::decode_all(&ROWS[start..end]).expect("valid zstd row bucket");
         let mut q = 0;
-        let mut number = b * 100000;
+        let mut number = b * BUCKET_SIZE;
         let runs = varint(&rows, &mut q);
         for _ in 0..runs {
             let city_id = varint(&rows, &mut q);
@@ -91,6 +98,7 @@ pub fn scan_city_stats(city_count: usize) -> CityScan {
 }
 
 /// Fold common Portuguese diacritics to lowercase ASCII for forgiving substring matching.
+#[must_use]
 pub fn fold_ascii(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {
@@ -110,9 +118,7 @@ pub fn fold_ascii(s: &str) -> String {
 }
 
 fn format_cidade_item(dict: &[u8], i: usize, c: &City, scan: &CityScan) -> String {
-    let prefix = scan.min_cep[i]
-        .map(|n| format!("{:05}", n / 1000))
-        .unwrap_or_default();
+    let prefix = scan.min_cep[i].map_or_else(String::new, |n| format!("{:05}", n / 1000));
     format!(
         "{{\"codigo\":{},\"ibge\":{},\"municipio\":{},\"uf\":{},\"cepPrefixo\":{},\"ceps\":{},\"ddd\":{}}}",
         i + 1,
@@ -125,13 +131,14 @@ fn format_cidade_item(dict: &[u8], i: usize, c: &City, scan: &CityScan) -> Strin
     )
 }
 
+#[must_use]
 pub fn format_cidades_filtered(
     dict: &[u8],
     cities: &[City],
     scan: &CityScan,
     filter: &CityFilter<'_>,
 ) -> String {
-    let uf_upper = filter.uf.map(|u| u.to_ascii_uppercase());
+    let uf_upper = filter.uf.map(str::to_ascii_uppercase);
     let q_folded = filter.query.map(fold_ascii);
 
     let mut out = String::with_capacity(if filter.is_empty() { 512 * 1024 } else { 4096 });
@@ -158,6 +165,7 @@ pub fn format_cidades_filtered(
     out
 }
 
+#[must_use]
 pub fn find_cidade_by_ibge(
     dict: &[u8],
     cities: &[City],
@@ -171,6 +179,7 @@ pub fn find_cidade_by_ibge(
         .map(|(i, c)| format_cidade_item(dict, i, c, scan))
 }
 
+#[must_use]
 pub fn format_stats_json(dict: &[u8], cities: &[City], scan: &CityScan) -> String {
     let mut state_counts: BTreeMap<&str, usize> = BTreeMap::new();
     for (city, &cnt) in cities.iter().zip(scan.counts.iter()) {
@@ -181,24 +190,21 @@ pub fn format_stats_json(dict: &[u8], cities: &[City], scan: &CityScan) -> Strin
     let hood_count = u32at(NAMES_INDEX, 4);
 
     let mut out = String::with_capacity(512 * 1024);
-    out.push_str("{\"version\":");
-    out.push_str(&quote(VERSION));
-    out.push_str(",\"databaseUpdatedAt\":");
-    out.push_str(&quote(DB_UPDATED_AT));
-    out.push_str(&format!(
-        ",\"totalCeps\":{},\"totalCities\":{},\"totalStates\":{},\"totalStreets\":{street_count},\"totalNeighborhoods\":{hood_count},\"cepsByState\":{{",
+    let _ = write!(
+        out,
+        "{{\"version\":{},\"databaseUpdatedAt\":{},\"totalCeps\":{},\"totalCities\":{},\"totalStates\":{},\"totalStreets\":{street_count},\"totalNeighborhoods\":{hood_count},\"cepsByState\":{{",
+        quote(VERSION),
+        quote(DB_UPDATED_AT),
         scan.total_ceps,
         cities.len(),
         state_counts.len()
-    ));
+    );
 
     for (i, (uf, cnt)) in state_counts.iter().enumerate() {
         if i > 0 {
             out.push(',');
         }
-        out.push_str(&quote(uf));
-        out.push(':');
-        out.push_str(&cnt.to_string());
+        let _ = write!(out, "{}:{cnt}", quote(uf));
     }
     out.push_str("},\"cepsByCity\":[");
 
@@ -209,24 +215,27 @@ pub fn format_stats_json(dict: &[u8], cities: &[City], scan: &CityScan) -> Strin
             out.push(',');
         }
         let c = &cities[idx];
-        out.push_str(&format!(
+        let _ = write!(
+            out,
             "{{\"codigoIbge\":{},\"municipio\":{},\"uf\":{},\"ddd\":{},\"ceps\":{}}}",
             c.ibge,
             quote(text(dict, c.municipio)),
             quote(text(dict, c.uf)),
             c.ddd,
             scan.counts[idx]
-        ));
+        );
     }
     out.push_str("]}");
     out
 }
 
+#[must_use]
 pub fn compute_cidades_json(dict: &[u8], cities: &[City]) -> String {
     let scan = scan_city_stats(cities.len());
     format_cidades_filtered(dict, cities, &scan, &CityFilter::default())
 }
 
+#[must_use]
 pub fn compute_stats_json(dict: &[u8], cities: &[City]) -> String {
     let scan = scan_city_stats(cities.len());
     format_stats_json(dict, cities, &scan)

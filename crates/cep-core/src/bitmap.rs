@@ -1,7 +1,6 @@
 use crate::codec::{u32at, u64at};
 use crate::data::BITMAP;
 
-#[inline(always)]
 fn rank_u64(data: &[u8], cp_base: usize, words_base: usize, word_idx: usize, bit: u32) -> usize {
     let cp = word_idx >> 4;
     let mut acc = u32at(data, cp_base + cp * 4);
@@ -13,7 +12,8 @@ fn rank_u64(data: &[u8], cp_base: usize, words_base: usize, word_idx: usize, bit
     acc + (u64at(data, words_base + word_idx * 8) & mask).count_ones() as usize
 }
 
-#[inline(always)]
+#[must_use]
+#[expect(clippy::cast_possible_truncation, reason = "masked to 0..=7 and 0..=63")]
 pub fn cep_exists(cep: usize) -> bool {
     let l0_count = u32at(BITMAP, 0);
     let l1_count = u32at(BITMAP, 4);

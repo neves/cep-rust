@@ -56,6 +56,7 @@ impl Metrics {
         let hits = self.hits.load(Ordering::Relaxed);
         let misses = self.misses.load(Ordering::Relaxed);
         let errors = self.errors.load(Ordering::Relaxed);
+        #[expect(clippy::cast_precision_loss, reason = "metric display only")]
         let dur_s = self.duration_us.load(Ordering::Relaxed) as f64 / 1_000_000.0;
         format!(
             "# TYPE cep_http_requests_total counter\n\
@@ -77,7 +78,7 @@ impl Metrics {
 pub(crate) fn fnv1a_etag(bytes: &[u8]) -> String {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
     for &b in bytes {
-        h ^= b as u64;
+        h ^= u64::from(b);
         h = h.wrapping_mul(0x0100_0000_01b3);
     }
     format!("\"{h:016x}\"")
@@ -147,6 +148,10 @@ pub fn serve_with_config(listener: TcpListener, cfg: ServerConfig) {
     serve_until(listener, cfg, shutdown);
 }
 
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "public API kept compatible with existing callers and tests"
+)]
 pub fn serve_until(listener: TcpListener, cfg: ServerConfig, shutdown: Arc<AtomicBool>) {
     let state = Arc::new(SharedState::new(cfg));
     let workers = cfg.workers.max(1);
@@ -161,7 +166,9 @@ pub fn serve_until(listener: TcpListener, cfg: ServerConfig, shutdown: Arc<Atomi
             let mut bucket_cache: Option<(usize, Vec<u8>)> = None;
             loop {
                 let stream = {
-                    let guard = rx.lock().unwrap();
+                    let Ok(guard) = rx.lock() else {
+                        break;
+                    };
                     guard.recv()
                 };
                 match stream {

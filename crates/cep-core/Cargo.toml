@@ -5,3 +5,6 @@ edition = "2021"
 
 [dependencies]
 zstd = "0.13"
+
+[lints]
+workspace = true

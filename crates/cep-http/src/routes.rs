@@ -1,3 +1,4 @@
+use std::fmt::Write as _;
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::sync::atomic::Ordering;
@@ -62,6 +63,7 @@ impl<'a> RouteResult<'a> {
     }
 }
 
+#[must_use]
 pub fn parse_batch_input(raw: &str) -> Vec<String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -116,9 +118,7 @@ fn query_param(query: &str, key: &str) -> Option<String> {
 }
 
 fn query_ceps(query: &str) -> Vec<String> {
-    query_param(query, "ceps")
-        .map(|v| parse_batch_input(&v))
-        .unwrap_or_default()
+    query_param(query, "ceps").map_or_else(Vec::new, |v| parse_batch_input(&v))
 }
 
 pub(crate) fn parse_http_headers(req: &str) -> ParsedHeaders {
@@ -169,6 +169,7 @@ pub(crate) fn parse_http_headers(req: &str) -> ParsedHeaders {
     }
 }
 
+#[expect(clippy::too_many_arguments, reason = "explicit HTTP response header fields")]
 pub(crate) fn send_response(
     writer: &mut impl Write,
     status: &str,
@@ -231,10 +232,7 @@ fn route_lookup_batch(
             }
             Some((cep, digits_buf)) => {
                 let digits = std::str::from_utf8(&digits_buf).unwrap();
-                if !cep_exists(cep) {
-                    misses += 1;
-                    out.push_str(&format_null(digits));
-                } else {
+                if cep_exists(cep) {
                     hits += 1;
                     out.push_str(&format_lookup_json(
                         &state.dict,
@@ -243,6 +241,9 @@ fn route_lookup_batch(
                         cep,
                         digits,
                     ));
+                } else {
+                    misses += 1;
+                    out.push_str(&format_null(digits));
                 }
             }
         }
@@ -271,17 +272,17 @@ fn route_exists_batch(ceps: &[String]) -> RouteResult<'static> {
         match parse_cep(arg) {
             None => {
                 misses += 1;
-                out.push_str(&format!("{{\"cep\":{},\"exists\":false}}", quote(arg)));
+                let _ = write!(out, "{{\"cep\":{},\"exists\":false}}", quote(arg));
             }
             Some((cep, digits_buf)) => {
-                let digits = std::str::from_utf8(&digits_buf).unwrap();
+                let digits = std::str::from_utf8(&digits_buf).unwrap_or("");
                 let ex = cep_exists(cep);
                 if ex {
                     hits += 1;
                 } else {
                     misses += 1;
                 }
-                out.push_str(&format!("{{\"cep\":{},\"exists\":{ex}}}", quote(digits)));
+                let _ = write!(out, "{{\"cep\":{},\"exists\":{ex}}}", quote(digits));
             }
         }
     }
@@ -324,6 +325,7 @@ fn route_prefix(state: &SharedState, prefix: &str, query: &str) -> RouteResult<'
 }
 
 /// Pure route dispatcher separated from socket I/O for straightforward unit testing.
+#[expect(clippy::too_many_lines, reason = "central HTTP route table")]
 pub(crate) fn dispatch_request<'a>(
     state: &'a SharedState,
     bucket_cache: &mut Option<(usize, Vec<u8>)>,
@@ -423,20 +425,17 @@ pub(crate) fn dispatch_request<'a>(
             ),
             Ok(ibge) => {
                 let b = state.stats_bundle();
-                match find_cidade_by_ibge(&state.dict, &state.cities, &b.scan, ibge) {
-                    Some(json) => {
-                        let mut r = RouteResult::json("200 OK", RespBody::Owned(json));
-                        r.hits = 1;
-                        r
-                    }
-                    None => {
-                        let mut r = RouteResult::json(
-                            "404 Not Found",
-                            RespBody::Borrowed("{\"error\":\"not found\"}"),
-                        );
-                        r.misses = 1;
-                        r
-                    }
+                if let Some(json) = find_cidade_by_ibge(&state.dict, &state.cities, &b.scan, ibge) {
+                    let mut r = RouteResult::json("200 OK", RespBody::Owned(json));
+                    r.hits = 1;
+                    r
+                } else {
+                    let mut r = RouteResult::json(
+                        "404 Not Found",
+                        RespBody::Borrowed("{\"error\":\"not found\"}"),
+                    );
+                    r.misses = 1;
+                    r
                 }
             }
         },
@@ -505,14 +504,7 @@ pub(crate) fn dispatch_request<'a>(
                 }
                 Some((cep, digits_buf)) => {
                     let digits = std::str::from_utf8(&digits_buf).unwrap();
-                    if !cep_exists(cep) {
-                        let mut r = RouteResult::json(
-                            "404 Not Found",
-                            RespBody::Owned(format_null(digits)),
-                        );
-                        r.misses = 1;
-                        r
-                    } else {
+                    if cep_exists(cep) {
                         let mut r = RouteResult::json(
                             "200 OK",
                             RespBody::Owned(format_lookup_json(
@@ -524,6 +516,13 @@ pub(crate) fn dispatch_request<'a>(
                             )),
                         );
                         r.hits = 1;
+                        r
+                    } else {
+                        let mut r = RouteResult::json(
+                            "404 Not Found",
+                            RespBody::Owned(format_null(digits)),
+                        );
+                        r.misses = 1;
                         r
                     }
                 }
@@ -577,6 +576,7 @@ pub fn handle_client(
     serve_stream(stream, state, bucket_cache);
 }
 
+#[expect(clippy::too_many_lines, reason = "HTTP keep-alive request loop")]
 pub(crate) fn serve_stream(
     mut stream: impl Read + Write,
     state: &SharedState,
@@ -611,23 +611,19 @@ pub(crate) fn serve_stream(
         };
 
         let t0 = Instant::now();
-        let header_bytes = buf[..end].to_vec();
-        let req = match std::str::from_utf8(&header_bytes) {
-            Ok(s) => s,
-            Err(_) => {
-                let _ = send_response(
-                    &mut stream,
-                    "400 Bad Request",
-                    "application/json; charset=utf-8",
-                    "{\"error\":\"invalid request\"}",
-                    false,
-                    false,
-                    state.cors,
-                    None,
-                    None,
-                );
-                return;
-            }
+        let Ok(req) = std::str::from_utf8(&buf[..end]) else {
+            let _ = send_response(
+                &mut stream,
+                "400 Bad Request",
+                "application/json; charset=utf-8",
+                "{\"error\":\"invalid request\"}",
+                false,
+                false,
+                state.cors,
+                None,
+                None,
+            );
+            return;
         };
 
         let hdr = parse_http_headers(req);
@@ -702,10 +698,10 @@ pub(crate) fn serve_stream(
         if final_status.starts_with('4') || final_status.starts_with('5') {
             state.metrics.errors.fetch_add(1, Ordering::Relaxed);
         }
-        state
-            .metrics
-            .duration_us
-            .fetch_add(t0.elapsed().as_micros() as u64, Ordering::Relaxed);
+        state.metrics.duration_us.fetch_add(
+            u64::try_from(t0.elapsed().as_micros()).unwrap_or(u64::MAX),
+            Ordering::Relaxed,
+        );
 
         if send_response(
             &mut stream,

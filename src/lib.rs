@@ -69,7 +69,7 @@ pub fn run_exists(args: &[String], stdout: &mut impl Write) -> i32 {
     }
     let mut invalid = Vec::new();
     for arg in args {
-        let ok = parse_cep(arg).map(|(n, _)| cep_exists(n)).unwrap_or(false);
+        let ok = parse_cep(arg).is_some_and(|(n, _)| cep_exists(n));
         if !ok {
             invalid.extend_from_slice(arg.as_bytes());
             invalid.push(b'\n');
@@ -107,7 +107,7 @@ pub fn run_lookup_with_format(
             all_ok = false;
             continue;
         };
-        let digits = std::str::from_utf8(&digits_buf).unwrap();
+        let digits = std::str::from_utf8(&digits_buf).unwrap_or("");
         if !cep_exists(cep) {
             let _ = writeln!(stdout, "{}", format_null_with(digits, fmt));
             all_ok = false;
@@ -119,7 +119,7 @@ pub fn run_lookup_with_format(
         let _ = writeln!(stdout, "{out}");
     }
 
-    if all_ok { 0 } else { 1 }
+    i32::from(!all_ok)
 }
 
 pub fn run_prefix(
@@ -167,15 +167,12 @@ pub fn run_cidades(args: &[String], stdout: &mut impl Write, stderr: &mut impl W
     let scan = scan_city_stats(cities.len());
     if uf.is_none() && ddd.is_none() && query.is_none() {
         if let Some(code) = ibge {
-            return match find_cidade_by_ibge(&dict, &cities, &scan, code) {
-                Some(json) => {
-                    let _ = writeln!(stdout, "{json}");
-                    0
-                }
-                None => {
-                    let _ = writeln!(stderr, "Cidade IBGE {code} não encontrada");
-                    1
-                }
+            return if let Some(json) = find_cidade_by_ibge(&dict, &cities, &scan, code) {
+                let _ = writeln!(stdout, "{json}");
+                0
+            } else {
+                let _ = writeln!(stderr, "Cidade IBGE {code} não encontrada");
+                1
             };
         }
     }
@@ -248,6 +245,10 @@ pub fn run_search(args: &[String], stdout: &mut impl Write, stderr: &mut impl Wr
     0
 }
 
+/// Resolve `--host` and `--port` flags (falling back to `HOST`/`PORT` env vars).
+///
+/// # Errors
+/// Returns an error message if an unknown flag or missing value is passed.
 pub fn resolve_host_port(args: &[String]) -> Result<(String, String), String> {
     #[cfg(feature = "http")]
     {
@@ -269,6 +270,10 @@ pub fn resolve_host_port(args: &[String]) -> Result<(String, String), String> {
     }
 }
 
+/// Resolve `--serve` flags into `(host, port, ServerConfig)`.
+///
+/// # Errors
+/// Returns an error message if an unknown flag, missing value, or invalid `--workers` value is passed.
 #[cfg(feature = "http")]
 pub fn resolve_serve_args(
     args: &[String],
@@ -281,14 +286,18 @@ pub fn resolve_serve_args(
     while i < args.len() {
         let a = args[i].as_str();
         if a == "--host" {
-            host = next_arg(args, &mut i, "--host")?.to_owned();
+            host.clear();
+            host.push_str(next_arg(args, &mut i, "--host")?);
         } else if let Some(v) = a.strip_prefix("--host=") {
-            host = v.to_owned();
+            host.clear();
+            host.push_str(v);
             i += 1;
         } else if a == "--port" {
-            port = next_arg(args, &mut i, "--port")?.to_owned();
+            port.clear();
+            port.push_str(next_arg(args, &mut i, "--port")?);
         } else if let Some(v) = a.strip_prefix("--port=") {
-            port = v.to_owned();
+            port.clear();
+            port.push_str(v);
             i += 1;
         } else if a == "--cors" {
             cfg.cors = true;
