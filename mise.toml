@@ -1,0 +1,37 @@
+[tools]
+rust = "stable"
+python = "3.14"
+cargo-audit = "latest"
+zstd = "latest"
+
+[tasks.build]
+description = "Compile release binary"
+run = "cargo build --release"
+
+[tasks.build-cli]
+description = "Compile release CLI binary without HTTP server"
+run = "cargo build --release --no-default-features"
+
+[tasks.test]
+description = "Run workspace tests"
+run = "cargo test"
+
+[tasks.coverage]
+description = "Run LLVM coverage report and enforce thresholds"
+run = "./scripts/coverage.sh"
+
+[tasks.audit]
+description = "Audit Cargo.lock for security vulnerabilities"
+run = "./scripts/audit.sh"
+
+[tasks.bench]
+description = "Benchmark CLI against noop and append to bench_history.jsonl"
+run = "python3 scripts/bench_history.py"
+
+[tasks.bench-server]
+description = "Benchmark HTTP server throughput and latency"
+run = "python3 scripts/bench_server.py --workers 4 --requests 1000"
+
+[tasks.serve]
+description = "Run the REST API server locally"
+run = "cargo run --release -- --serve --host 127.0.0.1 --port 8080 --workers 4 --cors"
