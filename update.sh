@@ -1,8 +1,13 @@
 #!/bin/sh
 set -eu
 
+if [ $# -lt 1 ]; then
+  echo "Uso: ./update.sh /caminho/para/cep3.bin" >&2
+  exit 1
+fi
+
 root=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-cep3=${1:-"$root/../cep-client/.pages/cep3-f4987a07b436647b47a7.bin"}
+cep3=$1
 case "$cep3" in
   /*) ;;
   *) cep3="$PWD/$cep3" ;;

@@ -1,7 +1,8 @@
 use cep::{
-    cep_exists, csv_field, format_null, format_null_with, load_cities, lookup_name, lookup_prefix,
-    lookup_row, parse_cep, parse_cep_prefix, quote, run_cli, run_lookup, search_ceps, text, u32at,
-    OutputFormat, SearchFilter, HELP_TEXT, NAMES_INDEX, VERSION,
+    cep_exists, csv_field, format_lookup_json, format_null, format_null_with, load_cities,
+    lookup_name, lookup_prefix, lookup_row, parse_cep, parse_cep_prefix, quote, run_cli,
+    run_lookup, search_ceps, text, u32at, OutputFormat, SearchFilter, HELP_TEXT, NAMES_INDEX,
+    VERSION,
 };
 use std::io::Write;
 use std::process::{Command, Stdio};
@@ -93,6 +94,12 @@ fn parse_and_quote_and_format_edges() {
     assert_eq!(lookup_prefix("000", 5), Some(Vec::new())); // empty bucket
     assert_eq!(lookup_prefix("01000", 5), Some(Vec::new())); // stops at number > hi
     assert_eq!(lookup_prefix("99999999", 5), Some(Vec::new())); // reaches end of buckets
+
+    // format_lookup_json helper
+    let (dict, cities) = load_cities();
+    let mut cache = None;
+    let json = format_lookup_json(&dict, &cities, &mut cache, 1_001_001, "01001001");
+    assert!(json.contains("\"cep\":\"01001001\""));
 
     // run_lookup wrapper
     let mut out = Vec::new();

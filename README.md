@@ -85,6 +85,5 @@ bun scripts/bench_server.ts --workers 4 --requests 1000
 ## Atualização da base
 
 ```sh
-./update.sh
 ./update.sh /caminho/para/cep3.bin
 ```

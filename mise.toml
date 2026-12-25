@@ -32,6 +32,10 @@ run = "bun scripts/bench_history.ts"
 description = "Benchmark HTTP server throughput and latency"
 run = "bun scripts/bench_server.ts --workers 4 --requests 1000"
 
+[tasks.bench-report]
+description = "Generate self-contained HTML chart report from bench_history.jsonl"
+run = "bun scripts/bench_report.ts"
+
 [tasks.serve]
 description = "Run the REST API server locally"
 run = "cargo run --release -- --serve --host 127.0.0.1 --port 8080 --workers 4 --cors"
