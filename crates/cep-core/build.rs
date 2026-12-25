@@ -34,20 +34,20 @@ fn main() {
     println!("cargo:rerun-if-changed={FILE}");
     let mut bytes = fs::read(FILE).expect("read cep.bin");
     assert!(
-        bytes.len() >= 48 && &bytes[..4] == b"CEPB",
+        bytes.len() >= 68 && &bytes[..4] == b"CEPB",
         "invalid CEPB header"
     );
-    let checksum = u32::from_le_bytes(bytes[44..48].try_into().unwrap());
-    bytes[44..48].fill(0);
+    let checksum = u32::from_le_bytes(bytes[64..68].try_into().unwrap());
+    bytes[64..68].fill(0);
     assert_eq!(crc32fast::hash(&bytes), checksum, "invalid CEPB checksum");
     let field = |i: usize| u32::from_le_bytes(bytes[i..i + 4].try_into().unwrap());
-    assert_eq!(field(4), 1, "unsupported CEPB version");
+    assert_eq!(field(4), 2, "unsupported CEPB version");
     assert!(field(8) > 0, "empty CEPB archive");
-    assert_eq!(field(16), 48, "invalid CEPB header size");
-    for pos in (16..40).step_by(4) {
+    assert_eq!(field(16), 68, "invalid CEPB header size");
+    for pos in (16..60).step_by(4) {
         assert!(field(pos) <= field(pos + 4), "invalid CEPB section order");
     }
-    assert_eq!(field(40) as usize, bytes.len(), "invalid CEPB size");
+    assert_eq!(field(60) as usize, bytes.len(), "invalid CEPB size");
     let ts = format_iso_utc(u64::from(field(12)));
     println!("cargo:rustc-env=DB_UPDATED_AT={ts}");
 }

@@ -216,6 +216,19 @@ fn check_headers_and_connections(addr: std::net::SocketAddr) {
 }
 
 fn check_single_lookups(addr: std::net::SocketAddr) {
+    for path in [
+        "/",
+        "/health",
+        "/metrics",
+        "/stats",
+        "/cidades",
+        "/cidades/3550308",
+        "/search?ibge=3550308&limit=1",
+    ] {
+        let (status, body) = http_req(addr, &format!("HEAD {path} HTTP/1.0\r\n\r\n"));
+        assert_eq!(status, 200, "{path}");
+        assert_eq!(body, "");
+    }
     // /cep/{cep} & HEAD
     let (st, body) = http_req(
         addr,
@@ -223,6 +236,9 @@ fn check_single_lookups(addr: std::net::SocketAddr) {
     );
     assert_eq!(st, 200);
     assert!(body.contains("\"Praça da Sé\""));
+    let value: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(value["tipoLogradouro"], "Praça");
+    assert_eq!(value["complemento"], "lado par");
 
     let (st, body) = http_req(
         addr,

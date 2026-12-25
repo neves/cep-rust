@@ -1,4 +1,5 @@
-//! Independent format checks for the versioned lookup data.
+use cep_core::data::{CATALOGS, COMPLEMENTS, COMPLEMENT_INDEX, DETAILS, DETAIL_INDEX};
+// Independent format checks for the versioned lookup data.
 use cep_core::{
     cep_exists, load_cities, lookup::BUCKET_SIZE, text, u32at, varint, CITIES, NAMES, NAMES_INDEX,
     ROWS, ROW_INDEX,
@@ -21,22 +22,27 @@ fn city_dictionary_is_complete() {
 
 #[test]
 fn name_indexes_cover_valid_front_coded_strings() {
-    let mut offset = 16;
+    check_names(NAMES_INDEX, NAMES, 2, 16_384);
+    check_names(COMPLEMENT_INDEX, COMPLEMENTS, 1, 256);
+}
+
+fn check_names(index: &[u8], data: &[u8], tables: usize, size: usize) {
+    let mut offset = 8 * tables;
     let mut start = 0;
-    for table in 0..2 {
-        let count = u32at(NAMES_INDEX, table * 4);
-        let chunks = u32at(NAMES_INDEX, 8 + table * 4);
-        assert_eq!(chunks, count.div_ceil(16_384));
-        assert_eq!(u32at(NAMES_INDEX, offset), start);
+    for table in 0..tables {
+        let count = u32at(index, table * 4);
+        let chunks = u32at(index, tables * 4 + table * 4);
+        assert_eq!(chunks, count.div_ceil(size));
+        assert_eq!(u32at(index, offset), start);
         offset += 4;
         for chunk in 0..chunks {
-            let end = u32at(NAMES_INDEX, offset);
+            let end = u32at(index, offset);
             offset += 4;
-            let raw = decode_frame(&NAMES[start..end]);
+            let raw = decode_frame(&data[start..end]);
             start = end;
             let mut pos = 0;
             let entries = varint(&raw, &mut pos);
-            assert_eq!(entries, (count - chunk * 16_384).min(16_384));
+            assert_eq!(entries, (count - chunk * size).min(size));
             let mut name = Vec::new();
             for _ in 0..entries {
                 let common = varint(&raw, &mut pos);
@@ -50,8 +56,8 @@ fn name_indexes_cover_valid_front_coded_strings() {
             assert_eq!(pos, raw.len());
         }
     }
-    assert_eq!(offset, NAMES_INDEX.len());
-    assert_eq!(start, NAMES.len());
+    assert_eq!(offset, index.len());
+    assert_eq!(start, data.len());
 }
 
 #[test]
@@ -63,11 +69,28 @@ fn rows_are_ordered_in_bounds_and_present_in_bitmap() {
     assert_eq!(ROW_INDEX.len(), (buckets + 1) * 4);
     assert_eq!(u32at(ROW_INDEX, 0), 0);
     assert_eq!(u32at(ROW_INDEX, buckets * 4), ROWS.len());
+    assert_eq!(DETAIL_INDEX.len(), ROW_INDEX.len());
+    assert_eq!(u32at(DETAIL_INDEX, 0), 0);
+    assert_eq!(u32at(DETAIL_INDEX, buckets * 4), DETAILS.len());
+    let mut p = 0;
+    let mut catalogs = [0; 2];
+    for n in &mut catalogs {
+        *n = varint(CATALOGS, &mut p);
+        let mut prev = None;
+        for _ in 0..*n {
+            let value = text(CATALOGS, cep_core::read_text(CATALOGS, &mut p));
+            assert!(prev.is_none_or(|last| last < value));
+            prev = Some(value);
+        }
+    }
+    assert_eq!(p, CATALOGS.len());
     let mut total = 0;
     for bucket in 0..buckets {
         let start = u32at(ROW_INDEX, bucket * 4);
         let end = u32at(ROW_INDEX, (bucket + 1) * 4);
+        let before = total;
         if start == end {
+            check_details(bucket, 0, catalogs);
             continue;
         }
         let raw = decode_frame(&ROWS[start..end]);
@@ -89,6 +112,7 @@ fn rows_are_ordered_in_bounds_and_present_in_bitmap() {
             }
         }
         assert_eq!(pos, raw.len());
+        check_details(bucket, total - before, catalogs);
     }
     assert_eq!(total, cep_core::data::CEP_COUNT);
     assert_eq!(total, bitmap_count());
@@ -125,4 +149,39 @@ fn bitmap_count() -> usize {
         .iter()
         .map(|b| b.count_ones() as usize)
         .sum()
+}
+
+fn check_details(bucket: usize, count: usize, catalogs: [usize; 2]) {
+    let start = u32at(DETAIL_INDEX, bucket * 4);
+    let end = u32at(DETAIL_INDEX, bucket * 4 + 4);
+    if start == end {
+        return;
+    }
+    let raw = decode_frame(&DETAILS[start..end]);
+    let mut p = 0;
+    let mut index = 0;
+    while p < raw.len() {
+        let first = p == 0;
+        let delta = varint(&raw, &mut p);
+        assert!(first || delta > 0);
+        index += delta;
+        assert!(index < count);
+        let mask = raw[p];
+        p += 1;
+        assert!((1..32).contains(&mask));
+        for (bit, max) in [1, 2].into_iter().zip(catalogs) {
+            if mask & bit != 0 {
+                assert!(varint(&raw, &mut p) <= max);
+            }
+        }
+        for bit in [4, 8] {
+            if mask & bit != 0 {
+                let _ = text(&raw, cep_core::read_text(&raw, &mut p));
+            }
+        }
+        if mask & 16 != 0 {
+            assert!((1..=u32at(COMPLEMENT_INDEX, 0)).contains(&varint(&raw, &mut p)));
+        }
+    }
+    assert_eq!(p, raw.len());
 }

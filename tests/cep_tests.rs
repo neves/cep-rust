@@ -80,14 +80,14 @@ fn parse_and_quote_and_format_edges() {
 
     assert_eq!(
         format_null("123"),
-        "{\"cep\":\"123\",\"municipio\":null,\"uf\":null,\"codigoIbge\":null,\"ddd\":null,\"logradouro\":null,\"bairro\":null}"
+        "{\"cep\":\"123\",\"municipio\":null,\"uf\":null,\"codigoIbge\":null,\"ddd\":null,\"logradouro\":null,\"bairro\":null,\"localidade\":null,\"tipoLogradouro\":null,\"complemento\":null,\"categoria\":null,\"unidade\":null}"
     );
     assert!(format_null_with("123", OutputFormat::Pretty).contains("\n  \"cep\": \"123\""));
     assert_eq!(
         format_null_with("123", OutputFormat::Tsv),
-        "123\t\t\t\t\t\t"
+        "123\t\t\t\t\t\t\t\t\t\t\t"
     );
-    assert_eq!(format_null_with("123", OutputFormat::Csv), "123,,,,,,");
+    assert_eq!(format_null_with("123", OutputFormat::Csv), "123,,,,,,,,,,,");
 
     // Prefix edges
     assert_eq!(parse_cep_prefix("01001-"), Some((1_001_000, 1_001_999)));
@@ -227,8 +227,8 @@ fn cli_modes_and_errors() {
 fn cli_formats_prefix_and_city_filters() {
     let (rc, tsv, _) = cli("cep", &["--tsv", "01001001"]);
     assert_eq!(rc, 0);
-    let cols: Vec<&str> = tsv.trim_end().split('\t').collect();
-    assert_eq!(cols.len(), 7);
+    let cols: Vec<&str> = tsv.trim_end_matches('\n').split('\t').collect();
+    assert_eq!(cols.len(), 12);
     assert_eq!(cols[0], "01001001");
     assert_eq!(cols[2], "SP");
 
@@ -655,4 +655,58 @@ fn prop_random_multi_cep_batches() {
         assert_eq!(rc_l, i32::from(!expected_invalid.is_empty()));
         assert_eq!(out_l.lines().count(), batch_len);
     }
+}
+
+#[test]
+fn details_survive_lookups_prefixes_and_filters() {
+    let (dict, cities) = load_cities();
+    let row = cep::find_row(58_446_970, &mut None).unwrap();
+    let digits = "58446970";
+    let json = format_lookup_json(&dict, &cities, &mut None, row.cep, digits);
+    let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(parsed["localidade"], "Galante");
+    assert_eq!(parsed["tipoLogradouro"], "Rua");
+    assert_eq!(parsed["complemento"], "s/n");
+    assert_eq!(parsed["categoria"], "unidade");
+    assert_eq!(parsed["unidade"], "AGC Galante");
+    assert_eq!(parsed.as_object().unwrap().len(), 12);
+    assert_eq!(cli("cep", &["--prefix", digits]).1.trim(), json);
+    assert_eq!(
+        cep::format_row_fields(
+            &dict,
+            &cities,
+            digits,
+            row.city,
+            row.street,
+            row.hood,
+            OutputFormat::Json
+        ),
+        json
+    );
+    assert_eq!(
+        cep::format_row_fields(&dict, &cities, "00000000", 1, 0, 0, OutputFormat::Json),
+        format_null("00000000")
+    );
+    assert!(cep::find_row(100_000_000, &mut None).is_none());
+    let filtered = cli("cep", &["search", "--uf", "PB", "--limit", "5"]).1;
+    assert_eq!(filtered.lines().count(), 5);
+    for line in filtered.lines() {
+        let item: serde_json::Value = serde_json::from_str(line).unwrap();
+        let digits = item["cep"].as_str().unwrap();
+        assert_eq!(
+            line,
+            format_lookup_json(&dict, &cities, &mut None, digits.parse().unwrap(), digits)
+        );
+    }
+}
+
+#[test]
+fn ordinal_street_type_overrides_first_word() {
+    let (dict, cities) = load_cities();
+    assert!(lookup_prefix("abc", 1).is_none());
+    let row = lookup_prefix("40344725", 1).unwrap()[0];
+    let json = format_lookup_json(&dict, &cities, &mut None, row.0, "40344725");
+    let value: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(value["logradouro"], "1ª Travessa Candeias");
+    assert_eq!(value["tipoLogradouro"], "Travessa");
 }

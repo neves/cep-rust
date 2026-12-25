@@ -22,3 +22,24 @@ pub static ROWS: &[u8] = section(5);
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const DB_UPDATED_AT: &str = env!("DB_UPDATED_AT");
+
+pub static CATALOGS: &[u8] = section(6);
+pub static COMPLEMENT_INDEX: &[u8] = section(7);
+pub static COMPLEMENTS: &[u8] = section(8);
+pub static DETAIL_INDEX: &[u8] = section(9);
+pub static DETAILS: &[u8] = section(10);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sections_cover_the_payload() {
+        let mut offset = 68;
+        for i in 0..11 {
+            assert_eq!(field(16 + i * 4), offset);
+            offset += section(i).len();
+        }
+        assert_eq!(offset, PACKAGE.len());
+    }
+}

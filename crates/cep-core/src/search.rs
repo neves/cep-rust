@@ -2,7 +2,7 @@ use std::collections::HashSet;
 
 use crate::codec::{text, u32at, varint};
 use crate::data::{NAMES, NAMES_INDEX};
-use crate::format::{format_row_fields, OutputFormat};
+use crate::format::{format_row, OutputFormat};
 use crate::lookup::City;
 use crate::rows::{bucket_count, decode_bucket, RowDecoder};
 use crate::stats::{city_matches, fold_ascii};
@@ -137,6 +137,7 @@ pub fn search_ceps(
         let Some(rows) = decode_bucket(bucket) else {
             continue;
         };
+        let mut ordinal = 0;
         let mut decoder = RowDecoder::new(bucket, &rows);
         while let Some((city_id, run)) = decoder.next_run() {
             let city_allowed = allowed_cities
@@ -150,13 +151,24 @@ pub fn search_ceps(
                         || hood_ids.contains(&hood_id))
                 {
                     let digits = format!("{number:08}");
-                    out.push(format_row_fields(
-                        dict, cities, &digits, city_id, street_id, hood_id, fmt,
+                    out.push(format_row(
+                        dict,
+                        cities,
+                        &digits,
+                        crate::lookup::Row {
+                            cep: number,
+                            city: city_id,
+                            street: street_id,
+                            hood: hood_id,
+                            ordinal,
+                        },
+                        fmt,
                     ));
                     if out.len() >= limit {
                         return out;
                     }
                 }
+                ordinal += 1;
             }
         }
     }

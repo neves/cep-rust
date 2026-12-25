@@ -7,7 +7,7 @@ use std::time::Instant;
 
 use cep_core::{
     cep_exists, find_cidade_by_ibge, format_cidades_filtered, format_lookup_json, format_null,
-    format_row_fields, lookup_prefix, parse_cep, quote, CityFilter, OutputFormat, SearchFilter,
+    format_row, parse_cep, prefix_rows, quote, CityFilter, OutputFormat, SearchFilter,
 };
 
 use crate::SharedState;
@@ -300,25 +300,23 @@ fn route_prefix(state: &SharedState, prefix: &str, query: &str) -> RouteResult<'
         .and_then(|s| s.parse::<usize>().ok())
         .unwrap_or(DEFAULT_PREFIX_LIMIT)
         .clamp(1, MAX_PREFIX_LIMIT);
-    let Some(rows) = lookup_prefix(prefix, limit) else {
+    let Some(rows) = prefix_rows(prefix, limit) else {
         return RouteResult::json(
             "400 Bad Request",
             Cow::Borrowed("{\"error\":\"invalid prefix\"}"),
         );
     };
     let mut out = String::from("[");
-    for (i, (cep, ci, si, hi)) in rows.into_iter().enumerate() {
+    for (i, row) in rows.into_iter().enumerate() {
         if i > 0 {
             out.push(',');
         }
-        let digits = format!("{cep:08}");
-        out.push_str(&format_row_fields(
+        let digits = format!("{:08}", row.cep);
+        out.push_str(&format_row(
             &state.dict,
             &state.cities,
             &digits,
-            ci,
-            si,
-            hi,
+            row,
             OutputFormat::Json,
         ));
     }

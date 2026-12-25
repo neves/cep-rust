@@ -33,11 +33,21 @@ pub fn lookup_name(id: usize, hood: bool) -> Option<String> {
     if id > count {
         return None;
     }
-    let chunk = (id - 1) / NAME_CHUNK_SIZE;
-    let local = (id - 1) % NAME_CHUNK_SIZE;
-    let start = u32at(NAMES_INDEX, base + chunk * 4);
-    let end = u32at(NAMES_INDEX, base + (chunk + 1) * 4);
-    let raw = zstd::stream::decode_all(&NAMES[start..end]).expect("valid zstd name chunk");
+    Some(decode_name(NAMES_INDEX, NAMES, base, id, NAME_CHUNK_SIZE))
+}
+
+pub(crate) fn decode_name(
+    index: &[u8],
+    data: &[u8],
+    base: usize,
+    id: usize,
+    size: usize,
+) -> String {
+    let chunk = (id - 1) / size;
+    let local = (id - 1) % size;
+    let start = u32at(index, base + chunk * 4);
+    let end = u32at(index, base + (chunk + 1) * 4);
+    let raw = zstd::stream::decode_all(&data[start..end]).expect("valid zstd name chunk");
     let mut p = 0;
     let _n = varint(&raw, &mut p);
     let mut prev = Vec::new();
@@ -48,7 +58,7 @@ pub fn lookup_name(id: usize, hood: bool) -> Option<String> {
         prev.extend_from_slice(&raw[p..p + len]);
         p += len;
     }
-    Some(String::from_utf8(prev).expect("valid UTF-8 name"))
+    String::from_utf8(prev).expect("valid UTF-8 name")
 }
 
 /// Decode the embedded city dictionary.
@@ -89,7 +99,24 @@ pub fn lookup_row(
     cep: usize,
     bucket_cache: &mut Option<(usize, Vec<u8>)>,
 ) -> Option<(usize, usize, usize)> {
+    find_row(cep, bucket_cache).map(|row| (row.city, row.street, row.hood))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Row {
+    pub cep: usize,
+    pub city: usize,
+    pub street: usize,
+    pub hood: usize,
+    pub ordinal: usize,
+}
+
+/// Find a CEP and its position within the bucket, including rows in earlier city runs.
+pub fn find_row(cep: usize, bucket_cache: &mut Option<(usize, Vec<u8>)>) -> Option<Row> {
     let bucket = cep / BUCKET_SIZE;
+    if bucket >= bucket_count() {
+        return None;
+    }
     let rows = match bucket_cache {
         Some((cached, data)) if *cached == bucket => data.as_slice(),
         _ => bucket_cache
@@ -97,12 +124,20 @@ pub fn lookup_row(
             .1
             .as_slice(),
     };
+    let mut ordinal = 0;
     let mut decoder = RowDecoder::new(bucket, rows);
     while let Some((city, run)) = decoder.next_run() {
         for (number, street, hood) in run {
             if number == cep {
-                return Some((city, street, hood));
+                return Some(Row {
+                    cep,
+                    city,
+                    street,
+                    hood,
+                    ordinal,
+                });
             }
+            ordinal += 1;
             if number > cep {
                 return None;
             }
@@ -142,6 +177,17 @@ pub fn parse_cep_prefix(prefix: &str) -> Option<(usize, usize)> {
 /// Panics if the embedded zstd row data is corrupted.
 #[must_use]
 pub fn lookup_prefix(prefix: &str, limit: usize) -> Option<Vec<(usize, usize, usize, usize)>> {
+    Some(
+        prefix_rows(prefix, limit)?
+            .into_iter()
+            .map(|r| (r.cep, r.city, r.street, r.hood))
+            .collect(),
+    )
+}
+
+/// Return matching rows with their positions for detail lookups.
+#[must_use]
+pub fn prefix_rows(prefix: &str, limit: usize) -> Option<Vec<Row>> {
     let (lo, hi) = parse_cep_prefix(prefix)?;
     if limit == 0 {
         return Some(Vec::new());
@@ -155,6 +201,7 @@ pub fn lookup_prefix(prefix: &str, limit: usize) -> Option<Vec<(usize, usize, us
         let Some(rows) = decode_bucket(bucket) else {
             continue;
         };
+        let mut ordinal = 0;
         let mut decoder = RowDecoder::new(bucket, &rows);
         while let Some((city, run)) = decoder.next_run() {
             for (number, street, hood) in run {
@@ -162,11 +209,18 @@ pub fn lookup_prefix(prefix: &str, limit: usize) -> Option<Vec<(usize, usize, us
                     return Some(out);
                 }
                 if number >= lo {
-                    out.push((number, city, street, hood));
+                    out.push(Row {
+                        cep: number,
+                        city,
+                        street,
+                        hood,
+                        ordinal,
+                    });
                     if out.len() >= limit {
                         return Some(out);
                     }
                 }
+                ordinal += 1;
             }
         }
     }

@@ -1,7 +1,8 @@
 use std::fmt::Write as _;
 
 use crate::codec::text;
-use crate::lookup::{lookup_name, lookup_row, City};
+use crate::lookup::{find_row, lookup_name, City, Row};
+use crate::{lookup_details, Details};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OutputFormat {
@@ -48,20 +49,98 @@ pub fn format_null(cep: &str) -> String {
 
 #[must_use]
 pub fn format_null_with(cep: &str, fmt: OutputFormat) -> String {
-    match fmt {
-        OutputFormat::Json => format!(
-            "{{\"cep\":{},\"municipio\":null,\"uf\":null,\"codigoIbge\":null,\"ddd\":null,\"logradouro\":null,\"bairro\":null}}",
-            quote(cep)
-        ),
-        OutputFormat::Pretty => format!(
-            "{{\n  \"cep\": {},\n  \"municipio\": null,\n  \"uf\": null,\n  \"codigoIbge\": null,\n  \"ddd\": null,\n  \"logradouro\": null,\n  \"bairro\": null\n}}",
-            quote(cep)
-        ),
-        OutputFormat::Tsv => format!("{cep}\t\t\t\t\t\t"),
-        OutputFormat::Csv => format!("{},,,,,,", csv_field(cep)),
-    }
+    render(cep, None, None, None, &Details::default(), fmt)
 }
 
+fn render(
+    digits: &str,
+    city: Option<(&str, &str, &City)>,
+    street: Option<&str>,
+    hood: Option<&str>,
+    details: &Details,
+    fmt: OutputFormat,
+) -> String {
+    let ibge = city.map(|(_, _, c)| c.ibge.to_string());
+    let ddd = city.map(|(_, _, c)| c.ddd.to_string());
+    let fields = [
+        ("cep", Some(digits)),
+        ("municipio", city.map(|(name, _, _)| name)),
+        ("uf", city.map(|(_, uf, _)| uf)),
+        ("codigoIbge", ibge.as_deref()),
+        ("ddd", ddd.as_deref()),
+        ("logradouro", street),
+        ("bairro", hood),
+        ("localidade", details.localidade.as_deref()),
+        ("tipoLogradouro", details.tipo_logradouro),
+        ("complemento", details.complemento.as_deref()),
+        ("categoria", details.categoria),
+        ("unidade", details.unidade.as_deref()),
+    ];
+    let mut out = String::with_capacity(256);
+    let json = matches!(fmt, OutputFormat::Json | OutputFormat::Pretty);
+    let pretty = fmt == OutputFormat::Pretty;
+    if json {
+        out.push('{');
+    }
+    for (i, (key, value)) in fields.into_iter().enumerate() {
+        if i != 0 {
+            out.push(if fmt == OutputFormat::Tsv { '\t' } else { ',' });
+        }
+        if json {
+            if pretty {
+                out.push_str("\n  ");
+            }
+            let _ = write!(out, "\"{key}\":");
+            if pretty {
+                out.push(' ');
+            }
+            match value {
+                None => out.push_str("null"),
+                Some(v) if matches!(key, "codigoIbge" | "ddd") => out.push_str(v),
+                Some(v) => out.push_str(&quote(v)),
+            }
+        } else if fmt == OutputFormat::Csv {
+            out.push_str(&csv_field(value.unwrap_or_default()));
+        } else {
+            out.push_str(value.unwrap_or_default());
+        }
+    }
+    if pretty {
+        out.push('\n');
+    }
+    if json {
+        out.push('}');
+    }
+    out
+}
+
+/// Format a previously decoded row, using its bucket position for sparse fields.
+///
+/// # Panics
+/// Panics for invalid dictionary IDs or corrupt data.
+#[must_use]
+pub fn format_row(
+    dict: &[u8],
+    cities: &[City],
+    digits: &str,
+    row: Row,
+    fmt: OutputFormat,
+) -> String {
+    let c = &cities[row.city - 1];
+    let street = lookup_name(row.street, false);
+    let hood = lookup_name(row.hood, true);
+    let details = lookup_details(row.cep, row.ordinal, street.as_deref());
+    render(
+        digits,
+        Some((text(dict, c.municipio), text(dict, c.uf), c)),
+        street.as_deref(),
+        hood.as_deref(),
+        &details,
+        fmt,
+    )
+}
+
+/// Compatibility entry point for callers that have only the three original IDs.
 #[must_use]
 pub fn format_row_fields(
     dict: &[u8],
@@ -72,60 +151,22 @@ pub fn format_row_fields(
     hi: usize,
     fmt: OutputFormat,
 ) -> String {
-    let c = &cities[ci - 1];
-    let municipio = text(dict, c.municipio);
-    let uf = text(dict, c.uf);
-    let log_opt = lookup_name(si, false);
-    let bai_opt = lookup_name(hi, true);
-
-    match fmt {
-        OutputFormat::Json | OutputFormat::Pretty => {
-            let logradouro = log_opt.as_deref().map_or_else(|| "null".to_owned(), quote);
-            let bairro = bai_opt.as_deref().map_or_else(|| "null".to_owned(), quote);
-            if fmt == OutputFormat::Json {
-                format!(
-                    "{{\"cep\":{},\"municipio\":{},\"uf\":{},\"codigoIbge\":{},\"ddd\":{},\"logradouro\":{},\"bairro\":{}}}",
-                    quote(digits),
-                    quote(municipio),
-                    quote(uf),
-                    c.ibge,
-                    c.ddd,
-                    logradouro,
-                    bairro
-                )
-            } else {
-                format!(
-                    "{{\n  \"cep\": {},\n  \"municipio\": {},\n  \"uf\": {},\n  \"codigoIbge\": {},\n  \"ddd\": {},\n  \"logradouro\": {},\n  \"bairro\": {}\n}}",
-                    quote(digits),
-                    quote(municipio),
-                    quote(uf),
-                    c.ibge,
-                    c.ddd,
-                    logradouro,
-                    bairro
-                )
-            }
-        }
-        OutputFormat::Tsv => format!(
-            "{digits}\t{municipio}\t{uf}\t{}\t{}\t{}\t{}",
-            c.ibge,
-            c.ddd,
-            log_opt.unwrap_or_default(),
-            bai_opt.unwrap_or_default()
-        ),
-        OutputFormat::Csv => format!(
-            "{},{},{},{},{},{},{}",
-            csv_field(digits),
-            csv_field(municipio),
-            csv_field(uf),
-            c.ibge,
-            c.ddd,
-            csv_field(&log_opt.unwrap_or_default()),
-            csv_field(&bai_opt.unwrap_or_default())
-        ),
-    }
+    let Some(row) = digits.parse().ok().and_then(|n| find_row(n, &mut None)) else {
+        return format_null_with(digits, fmt);
+    };
+    format_row(
+        dict,
+        cities,
+        digits,
+        Row {
+            city: ci,
+            street: si,
+            hood: hi,
+            ..row
+        },
+        fmt,
+    )
 }
-
 pub fn format_lookup_json(
     dict: &[u8],
     cities: &[City],
@@ -148,6 +189,6 @@ pub fn format_lookup_with(
     digits: &str,
     fmt: OutputFormat,
 ) -> String {
-    let (ci, si, hi) = lookup_row(cep, bucket_cache).expect("existing CEP must have a row");
-    format_row_fields(dict, cities, digits, ci, si, hi, fmt)
+    let row = find_row(cep, bucket_cache).expect("existing CEP must have a row");
+    format_row(dict, cities, digits, row, fmt)
 }

@@ -136,14 +136,14 @@ pub fn run_prefix(
     stdout: &mut impl Write,
     stderr: &mut impl Write,
 ) -> i32 {
-    let Some(rows) = lookup_prefix(prefix, limit) else {
+    let Some(rows) = prefix_rows(prefix, limit) else {
         let _ = writeln!(stderr, "Prefixo inválido: {prefix}");
         return 1;
     };
     let (dict, cities) = load_cities();
-    for (cep, ci, si, hi) in rows {
-        let digits = format!("{cep:08}");
-        let out = format_row_fields(&dict, &cities, &digits, ci, si, hi, fmt);
+    for row in rows {
+        let digits = format!("{:08}", row.cep);
+        let out = format_row(&dict, &cities, &digits, row, fmt);
         let _ = writeln!(stdout, "{out}");
     }
     0

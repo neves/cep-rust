@@ -2,7 +2,7 @@
 
 O executável incorpora um único arquivo `data/cep.bin` por meio de [include_bytes!](crates/cep-core/src/data.rs). O [exportador em Bun](https://github.com/neves/cep/blob/main/src/exportar-rust.ts) o produz a partir da base SQLite consolidada no projeto `cep`.
 
-Cada CEP identifica um município e, quando disponíveis, um logradouro e um bairro. O município fornece nome, UF, código IBGE e DDD. Não há campos separados para tipo de logradouro, localidade, complemento, categoria, coordenadas ou unidade.
+Cada CEP identifica um município e, quando disponíveis, um logradouro e um bairro. O município fornece nome, UF, código IBGE e DDD. A seção de detalhes permite recuperar localidade, tipo de logradouro, complemento, categoria e unidade. Latitude e longitude ficam fora do arquivo.
 
 ## Convenções
 
@@ -13,24 +13,29 @@ Cada CEP identifica um município e, quando disponíveis, um logradouro e um bai
 - O gerador usa Zstandard nível 19, sem dicionário externo. Cada bloco comprimido é um quadro independente. O leitor pode descomprimir apenas o intervalo selecionado. Para reproduzir os bytes exatos, usar a mesma implementação e configuração do gerador.
 - Os IDs começam em 1 e correspondem à posição na ordem de cada dicionário. Podem mudar entre versões.
 
-## Cabeçalho CEPB v1
+## Cabeçalho CEPB v2
 
-Os primeiros 48 bytes descrevem o arquivo completo. Os nomes das seções abaixo são rótulos para a documentação. Nenhuma delas precisa ser extraída para disco.
+Os primeiros 68 bytes descrevem o arquivo completo. Os nomes das seções abaixo são rótulos para a documentação. Nenhuma delas precisa ser extraída para disco.
 
 | Byte | Tipo | Conteúdo |
 |---:|---|---|
 | 0 | 4 bytes | Assinatura ASCII `CEPB` |
-| 4 | u32 | Versão 1 |
+| 4 | u32 | Versão 2 |
 | 8 | u32 | Quantidade de CEPs |
 | 12 | u32 | Modificação do SQLite de origem em segundos Unix |
-| 16 | u32 | Início de `bitmap.bin`, sempre 48 |
+| 16 | u32 | Início de `bitmap.bin`, sempre 68 |
 | 20 | u32 | Início de `cities.zst` |
 | 24 | u32 | Início de `names.idx` |
 | 28 | u32 | Início de `names.zst` |
 | 32 | u32 | Início de `rows.idx` |
 | 36 | u32 | Início de `rows.zst` |
-| 40 | u32 | Tamanho total em bytes |
-| 44 | u32 | CRC-32/ISO-HDLC de todo o arquivo, com os quatro bytes deste campo zerados |
+| 40 | u32 | Início de `catalogs` |
+| 44 | u32 | Início de `complements.idx` |
+| 48 | u32 | Início de `complements.zst` |
+| 52 | u32 | Início de `details.idx` |
+| 56 | u32 | Início de `details.zst` |
+| 60 | u32 | Tamanho total em bytes |
+| 64 | u32 | CRC-32/ISO-HDLC de todo o arquivo, com os quatro bytes deste campo zerados |
 
 Cada seção termina no início da seguinte. A última termina no tamanho total indicado. A compilação verifica assinatura, versão, limites e CRC. A data embutida alimenta `DB_UPDATED_AT` mesmo quando o arquivo é copiado.
 
@@ -112,9 +117,31 @@ e8 07 05 03    +1000 → 01001000, logradouro 5, bairro 3
 09 00 00       +9    → 01001010, sem logradouro nem bairro
 ```
 
+### Campos adicionais da v2
+
+As seis seções originais mantêm a codificação da v1. O leitor exige a versão 2. Os cinco campos adicionais distinguem texto vazio de valor nulo.
+
+`catalogs` contém dois dicionários sem compressão, primeiro de tipos de logradouro e depois de categorias. Cada um começa com a quantidade V, seguida dos textos distintos não nulos em ordem binária UTF-8. O ID 0 indica nulo.
+
+`complements.idx` contém a quantidade de complementos, a quantidade B de blocos e B + 1 posições relativas a `complements.zst`, todos u32. Cada bloco contém até 256 entradas e usa a mesma codificação de prefixos de `names.zst`. Dividir o ID menos um por 256 para localizar o bloco e usar o resto como posição.
+
+`details.idx` contém 1.001 posições u32 relativas a `details.zst`, com as mesmas faixas de `rows.idx`. Posições consecutivas iguais indicam ausência de detalhes. Cada quadro Zstd contém registros esparsos até o fim do quadro, sem contagem inicial. O acumulador começa em zero. Somar o delta V para obter a **posição do registro dentro da faixa**, contando desde zero e incluindo todos os municípios, mesmo os filtrados. Só o primeiro delta pode ser zero.
+
+Após o delta, ler uma máscara u8 de 1 a 31. Consumir apenas os campos ativos na ordem abaixo.
+
+| Bit | Campo | Codificação | Valor quando ausente |
+|---:|---|---|---|
+| 0 | tipoLogradouro | V, ID no catálogo de tipos | Primeira palavra do logradouro até o primeiro espaço ASCII, se constar no catálogo, ou nulo |
+| 1 | categoria | V, ID no catálogo de categorias | `logradouro` se o ID do logradouro for positivo, ou nulo |
+| 2 | localidade | texto | nulo |
+| 3 | unidade | texto | nulo |
+| 4 | complemento | V, ID positivo no dicionário de complementos | nulo |
+
+Um registro sem entrada esparsa usa todos os valores padrão. Uma exceção com ID zero anula o valor inferido. A consulta de existência e a leitura dos três IDs originais dispensam as seções adicionais.
+
 ## Índice de existência em `bitmap.bin`
 
-Esta seção sem compressão é derivado dos CEPs em `rows.zst`. Permite verificar a existência exata sem descomprimir registros.
+Esta seção sem compressão é derivada dos CEPs em `rows.zst`. Permite verificar a existência exata sem descomprimir registros.
 
 O cabeçalho tem cinco contagens `u32` nesta ordem — `nL0, nL1, nR0, nR1, nL2`. Após os 20 bytes do cabeçalho, os vetores aparecem **na ordem da tabela**.
 
@@ -147,4 +174,20 @@ Ao implementar outro leitor, verificar limites, índices não decrescentes, posi
 
 ## Referência de tamanho
 
-A primeira exportação CEPB v1 contém 1.623.192 CEPs e ocupa 9.680.925 bytes, incluindo o cabeçalho de 48 bytes. São 5.571 entradas municipais, 694.908 logradouros e 43.729 bairros. Das 1.000 faixas, 878 têm registros.
+Para os mesmos 1.623.192 CEPs, a v1 ocupa 9.680.925 bytes e a v2 ocupa 10.409.841 bytes (+728.916 bytes, 7,53%). As seis seções anteriores são idênticas. Há 54.470 complementos distintos distribuídos em 213 blocos.
+
+## Benchmark da transição para v2
+
+O [exemplo de medição](examples/bench_lookup.rs) usa a mesma amostra determinística de 4.000 CEPs existentes em ambas as versões. Cada etapa aquece com 100 consultas e mede três passagens completas. A etapa de IDs usa `lookup_row`. A etapa JSON mede `format_lookup_json` de ponta a ponta dentro da biblioteca, incluindo a consulta dos IDs, a resolução dos nomes e a formatação, sem rede ou escrita no terminal. Os tempos são por consulta. O pico de memória residente (VmHWM) é do processo inteiro.
+
+Para reproduzir, execute `mise exec -- cargo run --locked --release --example bench_lookup` na raiz do projeto. Para a v1, use o mesmo arquivo de exemplo sobre a revisão `8e683f8`, com os dados daquela revisão. As medições locais usaram Rust 1.99.1, uma tarefa por vez e o perfil release do projeto.
+
+| Versão e execução | IDs p50 (µs) | IDs p95 (µs) | JSON p50 (ms) | JSON p95 (ms) | Pico (KiB) |
+|---|---:|---:|---:|---:|---:|
+| v1 inicial | 228,6 | 861,0 | 3,676 | 5,330 | 13.588 |
+| v1 repetição | 228,4 | 866,7 | 3,318 | 4,413 | 13.364 |
+| v1 controle final | 261,4 | 1.146,2 | 3,447 | 5,347 | 13.276 |
+| v2 final, primeira execução | 233,2 | 892,1 | 3,391 | 4,946 | 14.228 |
+| v2 final, segunda execução | 235,0 | 912,8 | 3,394 | 4,626 | 14.168 |
+
+As duas execuções da v2 final ocorreram antes e depois do controle final da v1. As latências da v2 ficaram dentro da variação observada na v1. O executável com HTTP passou de 10.359.352 para 11.092.576 bytes, incluindo o arquivo embutido. Os valores variam com a máquina, a carga, a base e o compilador.

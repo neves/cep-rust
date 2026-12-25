@@ -6,6 +6,10 @@ Workspace Rust (`edition = 2021`, dependência única de runtime: `zstd`) com ba
 - **`crates/cep-http`**: servidor HTTP/1.1 sem frameworks, pool fixo de workers com fila limitada (`sync_channel`), keep-alive, timeouts, shutdown gracioso, `ETag`/`304`, CORS opcional, `X-Content-Type-Options: nosniff`, métricas Prometheus e OpenAPI.
 - **Crate raiz `cep`**: CLI unificado com servidor HTTP habilitado pela feature `http` (padrão).
 
+## Campos e compatibilidade
+
+O CEPB v2 exige atualizar juntos o leitor e a base. A CLI e a API HTTP retornam `cep`, `municipio`, `uf`, `codigoIbge`, `ddd`, `logradouro`, `bairro`, `localidade`, `tipoLogradouro`, `complemento`, `categoria` e `unidade`. CSV e TSV seguem essa ordem e agora têm 12 colunas. Campos ausentes aparecem como `null` no JSON e vazios nos formatos tabulares. As coordenadas ficam de fora.
+
 ## Uso via CLI
 
 ```sh
