@@ -67,7 +67,7 @@ Requer LLVM 23 (`brew install llvm`) para ler o formato `profraw` atual:
 ./scripts/coverage.sh
 ```
 
-O script exige **100.00%** de cobertura (regiões, funções e linhas) em `crates/cep-core/` e pelo menos **98.00%** de linhas no total.
+O script exige **100.00%** de cobertura (regiões, funções e linhas) em todo o código-fonte do workspace com as features padrão. O GitHub Actions executa a mesma verificação em cada push, pull request e grupo da fila de merge. Uma única linha, função ou região sem cobertura faz a verificação falhar.
 
 Auditoria de dependências (`cargo-audit`):
 

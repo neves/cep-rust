@@ -3,7 +3,7 @@
 use cep::server::{
     compute_stats_json, parse_batch_input, run_server_with_config, serve_until, ServerConfig,
 };
-use cep::{load_cities, resolve_host_port, resolve_serve_args, run_cli, DB_UPDATED_AT, VERSION};
+use cep::{load_cities, resolve_host_port, resolve_serve_args, DB_UPDATED_AT, VERSION};
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::thread;
@@ -74,13 +74,7 @@ fn host_port_and_serve_config_parsing() {
     assert!(resolve_serve_args(&s(&["--workers=abc"])).is_err());
     assert!(resolve_host_port(&s(&["--bogus"])).is_err());
 
-    let mut out = Vec::new();
-    let mut err = Vec::new();
-    assert_eq!(
-        run_cli("cep", &s(&["--serve", "--bogus"]), &mut out, &mut err),
-        1
-    );
-    assert!(!err.is_empty());
+    assert!(resolve_serve_args(&s(&["--workers"])).is_err());
 
     // Bind error path
     let mut err = Vec::new();
@@ -163,6 +157,22 @@ fn live_server_routes_and_features() {
     assert_eq!(st, 304);
     assert!(body304.is_empty());
 
+    let (st, body) = http_req(
+        addr,
+        "GET / HTTP/1.0\r\nConnection: upgrade\r\nAccept: application/json\r\nIf-None-Match: *\r\n\r\n",
+    );
+    assert_eq!(st, 304);
+    assert_eq!(body, "");
+
+    let (st, body) = http_req(addr, "HEAD /exists/01001001 HTTP/1.0\r\n\r\n");
+    assert_eq!(st, 200);
+    assert_eq!(body, "");
+
+    let (st, body) = http_req(addr, "GET /search?ibge=3550308&limit=1 HTTP/1.0\r\n\r\n");
+    assert_eq!(st, 200);
+    let results: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(results[0]["codigoIbge"], 3_550_308);
+
     // OPTIONS preflight (close and keep-alive)
     let (st, head, _) = http_req_full(
         addr,
@@ -199,7 +209,7 @@ fn live_server_routes_and_features() {
 
     let (st, body) = http_req(addr, "HEAD /cep/01001001 HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
     assert_eq!(st, 200);
-    assert!(body.is_empty());
+    assert_eq!(body, "");
 
     let (st, _) = http_req(addr, "GET /cep/99999999 HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
     assert_eq!(st, 404);
@@ -261,7 +271,8 @@ fn live_server_routes_and_features() {
     let (st, _) = http_req(addr, "GET /exists HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
     assert_eq!(st, 400);
 
-    let ex_body = "01001001\n99999999\nabc";
+    // Put the last CEP beyond the initial 8 KiB request buffer.
+    let ex_body = format!("01001001\n99999999\n{}abc", " ".repeat(8192));
     let (st, body) = http_req(
         addr,
         &format!(
@@ -320,6 +331,17 @@ fn live_server_routes_and_features() {
         assert_eq!(st, 200);
         let schema: serde_json::Value = serde_json::from_str(&body).unwrap();
         assert!(schema["paths"].as_object().unwrap().contains_key("/search"));
+    }
+
+    // A client closing mid-request must not trigger a partial lookup.
+    for partial in [
+        "POST /cep HTTP/1.1\r\nHost: x",
+        "POST /cep HTTP/1.1\r\nHost: x\r\nContent-Length: 17\r\n\r\n01001001",
+    ] {
+        let mut stream = TcpStream::connect(addr).unwrap();
+        stream.write_all(partial.as_bytes()).unwrap();
+        stream.shutdown(std::net::Shutdown::Write).unwrap();
+        assert_eq!(stream.read(&mut [0]).unwrap(), 0);
     }
 
     // 404, 405, 413, 431, invalid UTF-8 header

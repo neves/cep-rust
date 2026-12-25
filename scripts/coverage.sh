@@ -30,7 +30,7 @@ cd "$ROOT"
 
 # Collect only the exact executables produced for this run (no stale binaries).
 BINS_FILE="$OUT_DIR/bins.txt"
-cargo test --offline --tests --no-run --message-format=json \
+cargo test --workspace --offline --tests --no-run --message-format=json \
   | bun -e '
 const text = await new Response(Bun.stdin.stream()).text();
 const seen = new Set();
@@ -46,7 +46,7 @@ for (const line of text.split("\n")) {
 }
 ' > "$BINS_FILE"
 
-cargo test --offline --tests
+cargo test --workspace --offline --tests
 
 "$PROFDATA" merge -sparse "$OUT_DIR"/*.profraw -o "$OUT_DIR/coverage.profdata"
 
@@ -54,39 +54,27 @@ OBJECTS=()
 while IFS= read -r bin; do
   [[ -n "$bin" && -x "$bin" ]] && OBJECTS+=("--object" "$bin")
 done < "$BINS_FILE"
-if [[ -x "$ROOT/target/debug/cep" ]]; then
-  OBJECTS+=("--object" "$ROOT/target/debug/cep")
-fi
 
-IGNORE_REGEX='(/\.cargo/|/tmp/cargo-home/|rustc/|/tests/|build\.rs|examples/)'
-
-"$COV" report \
-  --instr-profile="$OUT_DIR/coverage.profdata" \
-  --ignore-filename-regex="$IGNORE_REGEX" \
+# Measure workspace sources regardless of where Cargo stores dependencies.
+COV_ARGS=(
+  --instr-profile="$OUT_DIR/coverage.profdata"
   "${OBJECTS[@]}"
+  --sources "$ROOT/src" "$ROOT"/crates/*/src
+)
 
-"$COV" export --summary-only \
-  --instr-profile="$OUT_DIR/coverage.profdata" \
-  --ignore-filename-regex="$IGNORE_REGEX" \
-  "${OBJECTS[@]}" \
+"$COV" report "${COV_ARGS[@]}"
+"$COV" export --summary-only "${COV_ARGS[@]}" \
   | bun -e '
 const data = JSON.parse(await new Response(Bun.stdin.stream()).text()).data[0];
-const minTotalLines = 98.0;
 const errors = [];
-
-const totalLines = data.totals.lines.percent;
-if (totalLines < minTotalLines) {
-  errors.push(`TOTAL lines ${totalLines.toFixed(2)}% < ${minTotalLines.toFixed(2)}%`);
-}
+if (!data.totals.lines.count) errors.push("Nenhuma linha instrumentada");
 
 for (const f of data.files) {
-  if (f.filename.includes("crates/cep-core/")) {
-    for (const metric of ["regions", "functions", "lines"]) {
-      const m = f.summary[metric];
-      const missed = m.count - m.covered;
-      if (missed > 0) {
-        errors.push(`${f.filename}: ${metric} ${m.percent.toFixed(2)}% (${missed} missed)`);
-      }
+  for (const metric of ["regions", "functions", "lines"]) {
+    const m = f.summary[metric];
+    const missed = m.count - m.covered;
+    if (missed > 0) {
+      errors.push(`${f.filename}: ${metric} ${m.percent.toFixed(2)}% (${missed} missed)`);
     }
   }
 }
@@ -97,5 +85,5 @@ if (errors.length > 0) {
   process.exit(1);
 }
 
-console.log(`Cobertura OK: cep-core 100.00%, total lines ${totalLines.toFixed(2)}% (>= ${minTotalLines.toFixed(2)}%)`);
+console.log("Cobertura OK: 100.00% das regiões, funções e linhas do workspace");
 '

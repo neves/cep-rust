@@ -138,6 +138,20 @@ fn exists_and_name_and_row_boundaries() {
     assert_eq!(lookup_row(99_999_999, &mut cache), None);
 }
 
+#[cfg(feature = "http")]
+#[test]
+fn cli_rejects_invalid_server_options_and_occupied_port() {
+    let (rc, _, err) = cli("cep", &["--serve", "--bogus"]);
+    assert_eq!(rc, 1);
+    assert!(err.contains("Opção inválida"));
+
+    let occupied = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = occupied.local_addr().unwrap().port().to_string();
+    let (rc, _, err) = cli("cep", &["--serve", "--host", "127.0.0.1", "--port", &port]);
+    assert_eq!(rc, 1);
+    assert!(err.contains(&port));
+}
+
 #[test]
 fn cli_modes_and_errors() {
     let (rc, out, err) = cli("cep", &["-e"]);

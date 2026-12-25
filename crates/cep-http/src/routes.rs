@@ -715,10 +715,8 @@ pub(crate) fn serve_stream(
             result.cache_control,
         )
         .is_err()
+            || !hdr.keep_alive
         {
-            return;
-        }
-        if !hdr.keep_alive {
             return;
         }
 

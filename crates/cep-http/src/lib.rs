@@ -1,6 +1,10 @@
 mod assets;
 mod routes;
 
+#[cfg(test)]
+#[path = "../tests/unit/mod.rs"]
+mod tests;
+
 use std::io::Write;
 use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -164,24 +168,34 @@ pub fn serve_until(listener: TcpListener, cfg: ServerConfig, shutdown: Arc<Atomi
         let state = Arc::clone(&state);
         handles.push(thread::spawn(move || {
             let mut bucket_cache: Option<(usize, Vec<u8>)> = None;
-            loop {
-                let stream = {
-                    let Ok(guard) = rx.lock() else {
-                        break;
-                    };
-                    guard.recv()
-                };
-                match stream {
-                    Ok(s) => routes::handle_client(s, &state, &mut bucket_cache),
-                    Err(_) => break,
-                }
+            while let Some(stream) = next_client(&rx) {
+                routes::handle_client(stream, &state, &mut bucket_cache);
             }
         }));
     }
 
+    // Only workers should hold receivers so a failed pool disconnects the sender.
+    drop(rx);
+    accept_clients(&listener, &shutdown, &tx);
+    drop(tx);
+    for h in handles {
+        let _ = h.join();
+    }
+}
+
+// Release the receiver lock before handling the connection.
+fn next_client(queue: &Mutex<mpsc::Receiver<TcpStream>>) -> Option<TcpStream> {
+    queue.lock().ok()?.recv().ok()
+}
+
+fn accept_clients(listener: &TcpListener, shutdown: &AtomicBool, tx: &mpsc::SyncSender<TcpStream>) {
     let _ = listener.set_nonblocking(true);
     while !shutdown.load(Ordering::Relaxed) {
-        match listener.accept() {
+        #[cfg(test)]
+        let accepted = tests::accept(listener);
+        #[cfg(not(test))]
+        let accepted = listener.accept();
+        match accepted {
             Ok((stream, _)) => {
                 let _ = stream.set_nonblocking(false);
                 if tx.send(stream).is_err() {
@@ -193,11 +207,6 @@ pub fn serve_until(listener: TcpListener, cfg: ServerConfig, shutdown: Arc<Atomi
             }
             Err(_) => break,
         }
-    }
-
-    drop(tx);
-    for h in handles {
-        let _ = h.join();
     }
 }
 

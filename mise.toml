@@ -17,7 +17,7 @@ description = "Run workspace tests"
 run = "cargo test"
 
 [tasks.coverage]
-description = "Run LLVM coverage report and enforce thresholds"
+description = "Require 100% LLVM line, function and region coverage across the workspace"
 run = "./scripts/coverage.sh"
 
 [tasks.audit]
