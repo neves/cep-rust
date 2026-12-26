@@ -7,7 +7,7 @@ use std::time::Instant;
 
 use cep_core::{
     cep_exists, find_cidade_by_ibge, format_cidades_filtered, format_lookup_json, format_null,
-    format_row, parse_cep, prefix_rows, quote, CityFilter, OutputFormat, SearchFilter,
+    parse_cep, prefix_rows, quote, BatchNames, CityFilter, OutputFormat, SearchFilter,
 };
 
 use crate::SharedState;
@@ -307,18 +307,13 @@ fn route_prefix(state: &SharedState, prefix: &str, query: &str) -> RouteResult<'
         );
     };
     let mut out = String::from("[");
+    let mut names = BatchNames::default();
     for (i, row) in rows.into_iter().enumerate() {
         if i > 0 {
             out.push(',');
         }
         let digits = format!("{:08}", row.cep);
-        out.push_str(&format_row(
-            &state.dict,
-            &state.cities,
-            &digits,
-            row,
-            OutputFormat::Json,
-        ));
+        out.push_str(&names.format(&state.dict, &state.cities, &digits, row, OutputFormat::Json));
     }
     out.push(']');
     RouteResult::json("200 OK", Cow::Owned(out))

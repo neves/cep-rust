@@ -126,18 +126,47 @@ pub fn format_row(
     row: Row,
     fmt: OutputFormat,
 ) -> String {
-    let c = &cities[row.city - 1];
-    let street = lookup_name(row.street, false);
-    let hood = lookup_name(row.hood, true);
-    let details = lookup_details(row.cep, row.ordinal, street.as_deref());
-    render(
-        digits,
-        Some((text(dict, c.municipio), text(dict, c.uf), c)),
-        street.as_deref(),
-        hood.as_deref(),
-        &details,
-        fmt,
-    )
+    BatchNames::default().format(dict, cities, digits, row, fmt)
+}
+
+/// Retain only the previous street and neighborhood within a list of results.
+#[derive(Default)]
+pub struct BatchNames {
+    street: (usize, Option<String>),
+    hood: (usize, Option<String>),
+}
+impl BatchNames {
+    /// Format a row, reusing names repeated by adjacent rows.
+    ///
+    /// # Panics
+    /// Panics for invalid dictionary IDs or corrupt data.
+    pub fn format(
+        &mut self,
+        dict: &[u8],
+        cities: &[City],
+        digits: &str,
+        row: Row,
+        fmt: OutputFormat,
+    ) -> String {
+        let c = &cities[row.city - 1];
+        if self.street.0 != row.street {
+            self.street = (row.street, lookup_name(row.street, false));
+        }
+        if self.hood.0 != row.hood {
+            self.hood = (row.hood, lookup_name(row.hood, true));
+        }
+        let street = &self.street.1;
+        let hood = &self.hood.1;
+        let details = lookup_details(row.cep, row.ordinal, street.as_deref());
+        render(
+            digits,
+            Some((text(dict, c.municipio), text(dict, c.uf), c)),
+            street.as_deref(),
+            hood.as_deref(),
+            &details,
+            fmt,
+        )
+    }
 }
 
 /// Compatibility entry point for callers that have only the three original IDs.

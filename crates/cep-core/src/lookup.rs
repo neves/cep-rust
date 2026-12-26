@@ -112,38 +112,30 @@ pub struct Row {
 }
 
 /// Find a CEP and its position within the bucket, including rows in earlier city runs.
+///
+/// # Panics
+/// Panics if the embedded bitmap and row data disagree.
 pub fn find_row(cep: usize, bucket_cache: &mut Option<(usize, Vec<u8>)>) -> Option<Row> {
     let bucket = cep / BUCKET_SIZE;
-    if bucket >= bucket_count() {
-        return None;
-    }
+    let ordinal = crate::bitmap::ordinal(cep)?;
     let rows = match bucket_cache {
         Some((cached, data)) if *cached == bucket => data.as_slice(),
         _ => bucket_cache
-            .insert((bucket, decode_bucket(bucket)?))
+            .insert((
+                bucket,
+                decode_bucket(bucket).expect("bitmap entry requires a nonempty bucket"),
+            ))
             .1
             .as_slice(),
     };
-    let mut ordinal = 0;
-    let mut decoder = RowDecoder::new(bucket, rows);
-    while let Some((city, run)) = decoder.next_run() {
-        for (number, street, hood) in run {
-            if number == cep {
-                return Some(Row {
-                    cep,
-                    city,
-                    street,
-                    hood,
-                    ordinal,
-                });
-            }
-            ordinal += 1;
-            if number > cep {
-                return None;
-            }
-        }
-    }
-    None
+    let (city, street, hood) = crate::rows::at(rows, ordinal);
+    Some(Row {
+        cep,
+        city,
+        street,
+        hood,
+        ordinal,
+    })
 }
 
 /// Parse a 1..=8 digit CEP prefix (hyphens ignored) into an inclusive `(lo, hi)` range.

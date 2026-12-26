@@ -2,7 +2,7 @@ use std::collections::HashSet;
 
 use crate::codec::{text, u32at, varint};
 use crate::data::{NAMES, NAMES_INDEX};
-use crate::format::{format_row, OutputFormat};
+use crate::format::{BatchNames, OutputFormat};
 use crate::lookup::City;
 use crate::rows::{bucket_count, decode_bucket, RowDecoder};
 use crate::stats::{city_matches, fold_ascii};
@@ -132,6 +132,7 @@ pub fn search_ceps(
         (HashSet::new(), HashSet::new(), HashSet::new())
     };
 
+    let mut names = BatchNames::default();
     let mut out = Vec::new();
     for bucket in 0..bucket_count() {
         let Some(rows) = decode_bucket(bucket) else {
@@ -151,7 +152,7 @@ pub fn search_ceps(
                         || hood_ids.contains(&hood_id))
                 {
                     let digits = format!("{number:08}");
-                    out.push(format_row(
+                    out.push(names.format(
                         dict,
                         cities,
                         &digits,

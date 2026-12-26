@@ -66,10 +66,13 @@ fn rows_are_ordered_in_bounds_and_present_in_bitmap() {
     let streets = u32at(NAMES_INDEX, 0);
     let neighborhoods = u32at(NAMES_INDEX, 4);
     let buckets = 100_000_000 / BUCKET_SIZE;
-    assert_eq!(ROW_INDEX.len(), (buckets + 1) * 4);
+    assert_eq!(
+        ROW_INDEX.len(),
+        8004 + 4 * u32at(cep_core::BITMAP, 16).div_ceil(128)
+    );
     assert_eq!(u32at(ROW_INDEX, 0), 0);
     assert_eq!(u32at(ROW_INDEX, buckets * 4), ROWS.len());
-    assert_eq!(DETAIL_INDEX.len(), ROW_INDEX.len());
+    assert_eq!(DETAIL_INDEX.len(), (buckets + 1) * 4);
     assert_eq!(u32at(DETAIL_INDEX, 0), 0);
     assert_eq!(u32at(DETAIL_INDEX, buckets * 4), DETAILS.len());
     let mut p = 0;
@@ -88,6 +91,7 @@ fn rows_are_ordered_in_bounds_and_present_in_bitmap() {
     for bucket in 0..buckets {
         let start = u32at(ROW_INDEX, bucket * 4);
         let end = u32at(ROW_INDEX, (bucket + 1) * 4);
+        assert_eq!(u32at(ROW_INDEX, 4004 + bucket * 4), total);
         let before = total;
         if start == end {
             check_details(bucket, 0, catalogs);
@@ -95,23 +99,41 @@ fn rows_are_ordered_in_bounds_and_present_in_bitmap() {
         }
         let raw = decode_frame(&ROWS[start..end]);
         let mut pos = 0;
-        let mut cep = bucket * BUCKET_SIZE;
-        let mut first = true;
+        let rows = cep_core::prefix_rows(&format!("{bucket:03}"), BUCKET_SIZE).unwrap();
+        let mut cache = None;
         for _ in 0..varint(&raw, &mut pos) {
-            assert!((1..=cities).contains(&varint(&raw, &mut pos)));
-            for _ in 0..varint(&raw, &mut pos) {
-                let delta = varint(&raw, &mut pos);
-                assert!(first || delta > 0, "duplicate CEP {cep:08}");
-                first = false;
-                cep += delta;
-                assert_eq!(cep / BUCKET_SIZE, bucket);
-                assert!(varint(&raw, &mut pos) <= streets);
-                assert!(varint(&raw, &mut pos) <= neighborhoods);
-                assert!(cep_exists(cep), "missing CEP {cep:08}");
+            let city = varint(&raw, &mut pos);
+            assert!((1..=cities).contains(&city));
+            let count = varint(&raw, &mut pos);
+            assert!(count > 0);
+            for _ in 0..count {
+                let i = total - before;
+                let row = rows[i];
+                assert_eq!(row.city, city);
+                assert_eq!(row.ordinal, i);
+                assert_eq!(row.cep / BUCKET_SIZE, bucket);
+                assert!(i == 0 || row.cep > rows[i - 1].cep);
+                assert!(row.street <= streets && row.hood <= neighborhoods);
+                assert!(cep_exists(row.cep));
+                assert_eq!(cep_core::find_row(row.cep, &mut cache), Some(row));
                 total += 1;
             }
         }
-        assert_eq!(pos, raw.len());
+        assert_eq!(rows.len(), total - before);
+        assert_eq!(varint(&raw, &mut pos), rows.len());
+        let changes = [varint(&raw, &mut pos), varint(&raw, &mut pos)];
+        for count in changes {
+            let end = pos + rows.len().div_ceil(8);
+            assert_eq!(
+                raw[pos..end]
+                    .iter()
+                    .map(|x| x.count_ones() as usize)
+                    .sum::<usize>(),
+                count
+            );
+            pos = end;
+        }
+        assert_eq!(pos + 3 * changes[0] + 2 * changes[1], raw.len());
         check_details(bucket, total - before, catalogs);
     }
     assert_eq!(total, cep_core::data::CEP_COUNT);
@@ -145,10 +167,14 @@ fn bitmap_count() -> usize {
         assert_eq!(bits, expected);
     }
     assert_eq!(words + leaves, BITMAP.len());
-    BITMAP[words..]
-        .iter()
-        .map(|b| b.count_ones() as usize)
-        .sum()
+    let mut total = 0;
+    for (i, leaf) in BITMAP[words..].iter().enumerate() {
+        if i % 128 == 0 {
+            assert_eq!(u32at(ROW_INDEX, 8004 + 4 * (i / 128)), total);
+        }
+        total += leaf.count_ones() as usize;
+    }
+    total
 }
 
 fn check_details(bucket: usize, count: usize, catalogs: [usize; 2]) {

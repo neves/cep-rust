@@ -13,14 +13,14 @@ Cada CEP identifica um município e, quando disponíveis, um logradouro e um bai
 - O gerador usa Zstandard nível 19, sem dicionário externo. Cada bloco comprimido é um quadro independente. O leitor pode descomprimir apenas o intervalo selecionado. Para reproduzir os bytes exatos, usar a mesma implementação e configuração do gerador.
 - Os IDs começam em 1 e correspondem à posição na ordem de cada dicionário. Podem mudar entre versões.
 
-## Cabeçalho CEPB v2
+## Cabeçalho CEPB v3
 
 Os primeiros 68 bytes descrevem o arquivo completo. Os nomes das seções abaixo são rótulos para a documentação. Nenhuma delas precisa ser extraída para disco.
 
 | Byte | Tipo | Conteúdo |
 |---:|---|---|
 | 0 | 4 bytes | Assinatura ASCII `CEPB` |
-| 4 | u32 | Versão 2 |
+| 4 | u32 | Versão 3 |
 | 8 | u32 | Quantidade de CEPs |
 | 12 | u32 | Modificação do SQLite de origem em segundos Unix |
 | 16 | u32 | Início de `bitmap.bin`, sempre 68 |
@@ -91,35 +91,36 @@ Para um ID positivo, usar o vetor do respectivo dicionário. O bloco é `floor((
 
 Os três primeiros dígitos do CEP selecionam uma das 1.000 faixas. A faixa de índice `b` começa em `b × 100000` e termina antes de `(b + 1) × 100000`. A quantidade de registros por faixa varia.
 
-`rows.idx` contém exatamente 1.001 valores `u32`, sem cabeçalho. O primeiro é zero e o último é o tamanho de `rows.zst`. Para a faixa b, ler o intervalo `[índice[b], índice[b + 1])`. Posições iguais indicam faixa vazia, sem quadro Zstd. Cada faixa não vazia contém um quadro com a estrutura abaixo.
+A seção `rows.idx` reúne três vetores de u32 contíguos. Os primeiros 1.001 valores delimitam os quadros de `rows.zst`. Os limites inicial e final são zero e o tamanho da seção comprimida. Limites consecutivos iguais indicam faixa vazia. A partir do byte 4.004, há 1.000 contagens de CEPs anteriores a cada faixa. A partir do byte 8.004, há uma contagem dos bits ativos anteriores a cada bloco de 128 bytes de L2, incluindo o último bloco parcial.
+
+Cada faixa não vazia contém um quadro Zstd com os seguintes campos.
 
 ```text
 V quantidade de grupos
-repetir para cada grupo
+repetir por grupo
   V ID do município
   V quantidade de registros
-  repetir para cada registro
-    V delta do CEP
-    V ID do logradouro ou 0
-    V ID do bairro ou 0
+V N registros na faixa, igual à soma das quantidades dos grupos
+V S mudanças de logradouro
+V H mudanças de bairro
+u8[ceil(N/8)] máscara de logradouros
+u8[ceil(N/8)] máscara de bairros
+u8[S] bytes baixos dos IDs de logradouro
+u8[S] bytes intermediários dos IDs de logradouro
+u8[S] bytes altos dos IDs de logradouro
+u8[H] bytes baixos dos IDs de bairro
+u8[H] bytes altos dos IDs de bairro
 ```
 
-Um grupo reúne a sequência máxima de registros consecutivos do mesmo município na ordem dos CEPs. Um município pode reaparecer em outro grupo. Iniciar o acumulador em `b × 100000`. Somar cada delta **sem reiniciar na mudança de município**. Apenas o primeiro delta da faixa pode ser zero. Mesmo ao filtrar por município, consumir os deltas dos grupos ignorados.
+Um grupo reúne CEPs consecutivos de um município na ordem de leitura. As duas máscaras começam com ID anterior zero a cada faixa e continuam entre grupos. O bit i, do menos ao mais significativo, indica que o ID mudou no registro i, inclusive quando voltou a zero. Os bits de preenchimento são zero. Contar os bits ativos da máscara até i inclusive. Para contagem zero, usar ID zero. Para contagem k positiva, combinar os bytes de índice k − 1 em cada vetor da coluna, do menos ao mais significativo. Os limites de ID são 16.777.215 para logradouros e 65.535 para bairros.
 
-Exemplo sintético para a faixa 010, com IDs fictícios. Os bytes em hexadecimal representam o conteúdo antes da compressão.
+Os números dos CEPs estão apenas no bitmap. Para uma consulta individual, localizar o bit de L2 conforme a seção abaixo. Somar a contagem anterior ao bloco de 128 bytes ao número de bits ativos dentro desse bloco antes do CEP. Subtrair a contagem anterior à faixa para obter a posição i, começando em zero. O primeiro grupo cuja quantidade acumulada ultrapassa i fornece o município.
 
-```text
-02             dois grupos
-01 02          município 1, dois registros
-e8 07 05 03    +1000 → 01001000, logradouro 5, bairro 3
-01 06 03       +1    → 01001001, logradouro 6, bairro 3
-02 01          município 2, um registro
-09 00 00       +9    → 01001010, sem logradouro nem bairro
-```
+Para percorrer uma faixa, começar no grupo de 512 números que contém seu limite inferior. Usar as contagens de L0 e L1 para localizar as palavras e folhas correspondentes. Enumerar os bits ativos em ordem, descartando os números anteriores ao início da faixa, e consumir N CEPs.
 
-### Campos adicionais da v2
+### Campos adicionais preservados desde a v2
 
-As seis seções originais mantêm a codificação da v1. O leitor exige a versão 2. Os cinco campos adicionais distinguem texto vazio de valor nulo.
+Os cinco campos adicionais distinguem texto vazio de valor nulo.
 
 `catalogs` contém dois dicionários sem compressão, primeiro de tipos de logradouro e depois de categorias. Cada um começa com a quantidade V, seguida dos textos distintos não nulos em ordem binária UTF-8. O ID 0 indica nulo.
 
@@ -141,7 +142,7 @@ Um registro sem entrada esparsa usa todos os valores padrão. Uma exceção com 
 
 ## Índice de existência em `bitmap.bin`
 
-Esta seção sem compressão é derivada dos CEPs em `rows.zst`. Permite verificar a existência exata sem descomprimir registros.
+Esta seção sem compressão define a sequência de CEPs de todas as faixas. Permite verificar a existência exata sem descomprimir registros.
 
 O cabeçalho tem cinco contagens `u32` nesta ordem — `nL0, nL1, nR0, nR1, nL2`. Após os 20 bytes do cabeçalho, os vetores aparecem **na ordem da tabela**.
 
@@ -168,7 +169,7 @@ retornar se o bit (cep mod 8) de L2[k] está ligado
 
 ## Consulta e validação
 
-A consulta individual pode descartar um CEP ausente pelo [bitmap](crates/cep-core/src/bitmap.rs). Para obter o endereço, o [leitor](crates/cep-core/src/lookup.rs) calcula a faixa por divisão inteira, reutiliza a última faixa descomprimida quando disponível e [percorre os registros](crates/cep-core/src/rows.rs) até alcançar ou ultrapassar o CEP. Resolve o município pelo ID e reconstrói os nomes solicitados. O acesso à faixa é direto, mas a leitura dentro dela é sequencial.
+O [leitor](crates/cep-core/src/lookup.rs) descarta CEPs ausentes pelo bitmap e reutiliza a última faixa descomprimida. A consulta direta usa a posição calculada pelo bitmap e as [máscaras de mudanças](crates/cep-core/src/rows.rs). A busca e a consulta por prefixo reutilizam os nomes de logradouro e bairro consecutivos dentro de cada lista.
 
 Ao implementar outro leitor, verificar limites, índices não decrescentes, posições finais, IDs, comprimentos de prefixos, ordem estrita dos CEPs e consumo integral de cada bloco. A [verificação da base](README.md#verificação-da-base) confere as contagens do bitmap e a presença de cada CEP.
 
@@ -176,7 +177,23 @@ Ao implementar outro leitor, verificar limites, índices não decrescentes, posi
 
 Para os mesmos 1.623.192 CEPs, a v1 ocupa 9.680.925 bytes e a v2 ocupa 10.409.841 bytes (+728.916 bytes, 7,53%). As seis seções anteriores são idênticas. Há 54.470 complementos distintos distribuídos em 213 blocos.
 
-## Benchmark da transição para v2
+## Benchmark da v3
+
+A v3 ocupa 9.405.670 bytes, 1.004.171 a menos que a v2 e 275.255 a menos que a v1. Os quadros de registros passaram de 4.844.527 para 3.812.108 bytes. Os novos índices acrescentaram 28.248 bytes. O executável release com HTTP passou de 11.092.576 para 10.095.584 bytes.
+
+O [comparativo HTTP](scripts/bench_queries.ts) inicia um servidor local por vez, com quatro workers. Para repetir, preserve uma cópia do executável release da revisão ecd38b4, compile a v3 com `mise exec -- cargo build --locked --release` e execute `mise exec -- bun scripts/bench_queries.ts /caminho/cep-v2 target/release/cep`.
+
+Ordem das execuções na máquina local — v2, v3, v3, v2. Cada rota recebe uma consulta de aquecimento e o script exige status 200 e corpo idêntico em todas as respostas. Por execução são 80 consultas sequenciais a oito prefixos com limite 10, 20 buscas sequenciais por cinco termos com limite 5 e 4.096 consultas individuais distribuídas entre quatro clientes. As duas colunas de cada versão mostram p50 e p95 em milissegundos por rodada.
+
+| Cenário | v2 rodada 1 | v2 rodada 2 | v3 rodada 1 | v3 rodada 2 |
+|---|---:|---:|---:|---:|
+| Prefixos | 32,544 / 38,168 | 28,770 / 39,806 | 13,994 / 24,164 | 14,494 / 24,607 |
+| Busca textual | 536,789 / 549,679 | 540,365 / 560,487 | 531,995 / 554,007 | 526,675 / 541,749 |
+| HTTP concorrente | 8,322 / 15,944 | 7,958 / 16,304 | 7,859 / 15,080 | 7,373 / 15,439 |
+
+A vazão concorrente foi de 475,6 e 482,6 requisições/s na v2 e 508,2 e 488,4 na v3. A melhora mais consistente ocorreu nos prefixos, que também se beneficiam da reutilização dos nomes. A variação entre rodadas e a amostra pequena de termos limitam conclusões sobre busca e concorrência.
+
+## Benchmark histórico da transição para v2
 
 O [exemplo de medição](examples/bench_lookup.rs) usa a mesma amostra determinística de 4.000 CEPs existentes em ambas as versões. Cada etapa aquece com 100 consultas e mede três passagens completas. A etapa de IDs usa `lookup_row`. A etapa JSON mede `format_lookup_json` de ponta a ponta dentro da biblioteca, incluindo a consulta dos IDs, a resolução dos nomes e a formatação, sem rede ou escrita no terminal. Os tempos são por consulta. O pico de memória residente (VmHWM) é do processo inteiro.
 

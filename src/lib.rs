@@ -141,9 +141,10 @@ pub fn run_prefix(
         return 1;
     };
     let (dict, cities) = load_cities();
+    let mut names = BatchNames::default();
     for row in rows {
         let digits = format!("{:08}", row.cep);
-        let out = format_row(&dict, &cities, &digits, row, fmt);
+        let out = names.format(&dict, &cities, &digits, row, fmt);
         let _ = writeln!(stdout, "{out}");
     }
     0

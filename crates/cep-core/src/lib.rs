@@ -14,7 +14,7 @@ pub use codec::{parse_cep, read_text, text, u32at, u64at, varint, Text};
 pub use data::{BITMAP, CITIES, DB_UPDATED_AT, NAMES, NAMES_INDEX, ROWS, ROW_INDEX, VERSION};
 pub use format::{
     csv_field, format_lookup_json, format_lookup_with, format_null, format_null_with, format_row,
-    format_row_fields, quote, OutputFormat,
+    format_row_fields, quote, BatchNames, OutputFormat,
 };
 pub use lookup::{
     find_row, load_cities, lookup_name, lookup_prefix, lookup_row, parse_cep_prefix, prefix_rows,
