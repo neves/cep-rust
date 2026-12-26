@@ -11,6 +11,7 @@ pub struct City {
     pub uf: Text,
     pub ibge: u32,
     pub ddd: u8,
+    pub siafi: Option<u16>,
 }
 
 /// Look up a street (`hood = false`) or neighborhood (`hood = true`) name by 1-based ID.
@@ -81,13 +82,18 @@ pub fn load_cities() -> (Vec<u8>, Vec<City>) {
         let ibge = varint(&dict, &mut p) as u32;
         let ddd = dict[p];
         p += 1;
+        let encoded = varint(&dict, &mut p);
+        assert!(encoded <= 10_000, "invalid SIAFI code");
+        let siafi = u16::try_from(encoded).unwrap().checked_sub(1);
         cities.push(City {
             municipio,
             uf,
             ibge,
             ddd,
+            siafi,
         });
     }
+    assert_eq!(p, dict.len());
     (dict, cities)
 }
 

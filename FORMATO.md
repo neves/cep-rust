@@ -2,7 +2,7 @@
 
 O executável incorpora um único arquivo `data/cep.bin` por meio de [include_bytes!](crates/cep-core/src/data.rs). O [exportador em Bun](https://github.com/neves/cep/blob/main/src/exportar-rust.ts) o produz a partir da base SQLite consolidada no projeto `cep`.
 
-Cada CEP identifica um município e, quando disponíveis, um logradouro e um bairro. O município fornece nome, UF, código IBGE e DDD. A seção de detalhes permite recuperar localidade, tipo de logradouro, complemento, categoria e unidade. Latitude e longitude ficam fora do arquivo.
+Cada CEP identifica um município e, quando disponíveis, um logradouro e um bairro. O município fornece nome, UF, código IBGE, DDD e código SIAFI. A seção de detalhes permite recuperar localidade, tipo de logradouro, complemento, categoria e unidade. Latitude e longitude ficam fora do arquivo.
 
 ## Convenções
 
@@ -13,14 +13,14 @@ Cada CEP identifica um município e, quando disponíveis, um logradouro e um bai
 - O gerador usa Zstandard nível 19, sem dicionário externo. Cada bloco comprimido é um quadro independente. O leitor pode descomprimir apenas o intervalo selecionado. Para reproduzir os bytes exatos, usar a mesma implementação e configuração do gerador.
 - Os IDs começam em 1 e correspondem à posição na ordem de cada dicionário. Podem mudar entre versões.
 
-## Cabeçalho CEPB v3
+## Cabeçalho CEPB v4
 
 Os primeiros 68 bytes descrevem o arquivo completo. Os nomes das seções abaixo são rótulos para a documentação. Nenhuma delas precisa ser extraída para disco.
 
 | Byte | Tipo | Conteúdo |
 |---:|---|---|
 | 0 | 4 bytes | Assinatura ASCII `CEPB` |
-| 4 | u32 | Versão 3 |
+| 4 | u32 | Versão 4 |
 | 8 | u32 | Quantidade de CEPs |
 | 12 | u32 | Modificação do SQLite de origem em segundos Unix |
 | 16 | u32 | Início de `bitmap.bin`, sempre 68 |
@@ -54,7 +54,10 @@ repetir para cada município
   texto UF
   V     código IBGE
   u8    DDD
+  V     código SIAFI + 1, ou 0 quando ausente
 ```
+
+A v4 acrescenta o SIAFI após o DDD. Valores de 0 a 9.999 são codificados de 1 a 10.000. A versão da base e a do leitor devem coincidir.
 
 Ordenar as tuplas distintas por nome, UF, código IBGE e DDD, nessa ordem. O ID do município é obrigatório e não equivale ao código IBGE.
 
@@ -177,7 +180,9 @@ Ao implementar outro leitor, verificar limites, índices não decrescentes, posi
 
 Para os mesmos 1.623.192 CEPs, a v1 ocupa 9.680.925 bytes e a v2 ocupa 10.409.841 bytes (+728.916 bytes, 7,53%). As seis seções anteriores são idênticas. Há 54.470 complementos distintos distribuídos em 213 blocos.
 
-## Benchmark da v3
+A v4 ocupa 9.418.273 bytes para os mesmos CEPs, um acréscimo de 12.603 bytes sobre a v3. Apenas o dicionário de municípios mudou de conteúdo.
+
+## Benchmark histórico da v3
 
 A v3 ocupa 9.405.670 bytes, 1.004.171 a menos que a v2 e 275.255 a menos que a v1. Os quadros de registros passaram de 4.844.527 para 3.812.108 bytes. Os novos índices acrescentaram 28.248 bytes. O executável release com HTTP passou de 11.092.576 para 10.095.584 bytes.
 

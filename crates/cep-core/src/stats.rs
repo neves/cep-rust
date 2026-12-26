@@ -107,17 +107,22 @@ pub fn fold_ascii(s: &str) -> String {
     out
 }
 
+fn siafi_json(city: &City) -> String {
+    city.siafi
+        .map_or_else(|| "null".to_owned(), |code| code.to_string())
+}
+
 fn format_cidade_item(dict: &[u8], i: usize, c: &City, scan: &CityScan) -> String {
     let prefix = scan.min_cep[i].map_or_else(String::new, |n| format!("{:05}", n / 1000));
     format!(
-        "{{\"codigo\":{},\"ibge\":{},\"municipio\":{},\"uf\":{},\"cepPrefixo\":{},\"ceps\":{},\"ddd\":{}}}",
+        "{{\"codigo\":{},\"ibge\":{},\"municipio\":{},\"uf\":{},\"cepPrefixo\":{},\"ceps\":{},\"ddd\":{},\"siafi\":{}}}",
         i + 1,
         c.ibge,
         quote(text(dict, c.municipio)),
         quote(text(dict, c.uf)),
         quote(&prefix),
         scan.counts[i],
-        c.ddd
+        c.ddd, siafi_json(c)
     )
 }
 
@@ -207,11 +212,12 @@ pub fn format_stats_json(dict: &[u8], cities: &[City], scan: &CityScan) -> Strin
         let c = &cities[idx];
         let _ = write!(
             out,
-            "{{\"codigoIbge\":{},\"municipio\":{},\"uf\":{},\"ddd\":{},\"ceps\":{}}}",
+            "{{\"codigoIbge\":{},\"municipio\":{},\"uf\":{},\"ddd\":{},\"siafi\":{},\"ceps\":{}}}",
             c.ibge,
             quote(text(dict, c.municipio)),
             quote(text(dict, c.uf)),
             c.ddd,
+            siafi_json(c),
             scan.counts[idx]
         );
     }
@@ -229,4 +235,18 @@ pub fn compute_cidades_json(dict: &[u8], cities: &[City]) -> String {
 pub fn compute_stats_json(dict: &[u8], cities: &[City]) -> String {
     let scan = scan_city_stats(cities.len());
     format_stats_json(dict, cities, &scan)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn siafi_preserves_zero_and_missing_codes() {
+        let (_, mut cities) = crate::load_cities();
+        cities[0].siafi = None;
+        assert_eq!(siafi_json(&cities[0]), "null");
+        cities[0].siafi = Some(0);
+        assert_eq!(siafi_json(&cities[0]), "0");
+    }
 }

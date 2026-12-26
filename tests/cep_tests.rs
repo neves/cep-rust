@@ -80,14 +80,17 @@ fn parse_and_quote_and_format_edges() {
 
     assert_eq!(
         format_null("123"),
-        "{\"cep\":\"123\",\"municipio\":null,\"uf\":null,\"codigoIbge\":null,\"ddd\":null,\"logradouro\":null,\"bairro\":null,\"localidade\":null,\"tipoLogradouro\":null,\"complemento\":null,\"categoria\":null,\"unidade\":null}"
+        "{\"cep\":\"123\",\"municipio\":null,\"uf\":null,\"codigoIbge\":null,\"ddd\":null,\"logradouro\":null,\"bairro\":null,\"localidade\":null,\"tipoLogradouro\":null,\"complemento\":null,\"categoria\":null,\"unidade\":null,\"siafi\":null}"
     );
     assert!(format_null_with("123", OutputFormat::Pretty).contains("\n  \"cep\": \"123\""));
     assert_eq!(
         format_null_with("123", OutputFormat::Tsv),
-        "123\t\t\t\t\t\t\t\t\t\t\t"
+        "123\t\t\t\t\t\t\t\t\t\t\t\t"
     );
-    assert_eq!(format_null_with("123", OutputFormat::Csv), "123,,,,,,,,,,,");
+    assert_eq!(
+        format_null_with("123", OutputFormat::Csv),
+        "123,,,,,,,,,,,,"
+    );
 
     // Prefix edges
     assert_eq!(parse_cep_prefix("01001-"), Some((1_001_000, 1_001_999)));
@@ -228,9 +231,10 @@ fn cli_formats_prefix_and_city_filters() {
     let (rc, tsv, _) = cli("cep", &["--tsv", "01001001"]);
     assert_eq!(rc, 0);
     let cols: Vec<&str> = tsv.trim_end_matches('\n').split('\t').collect();
-    assert_eq!(cols.len(), 12);
+    assert_eq!(cols.len(), 13);
     assert_eq!(cols[0], "01001001");
     assert_eq!(cols[2], "SP");
+    assert_eq!(cols[12], "7107");
 
     let (rc, csv, _) = cli("cep", &["--csv", "01001001"]);
     assert_eq!(rc, 0);
@@ -268,6 +272,7 @@ fn cli_formats_prefix_and_city_filters() {
     let sp: serde_json::Value = serde_json::from_str(&out).unwrap();
     assert_eq!(sp["municipio"], "São Paulo");
     assert_eq!(sp["ddd"], 11);
+    assert_eq!(sp["siafi"], 7107);
 
     let (rc, _, err) = cli("cep", &["cidades", "--ibge", "9999999"]);
     assert_eq!(rc, 1);
@@ -344,6 +349,13 @@ fn real_binary_smoke_and_stdin() {
     let s_val: serde_json::Value = serde_json::from_slice(&stats.stdout).unwrap();
     assert_eq!(s_val["totalCities"], 5571);
     assert_eq!(s_val["totalStates"], 27);
+    let sp = s_val["cepsByCity"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["codigoIbge"] == 3_550_308)
+        .unwrap();
+    assert_eq!(sp["siafi"], 7107);
 
     let cities = Command::new(exe).arg("cidades").output().unwrap();
     assert_eq!(cities.status.code(), Some(0));
@@ -669,7 +681,7 @@ fn details_survive_lookups_prefixes_and_filters() {
     assert_eq!(parsed["complemento"], "s/n");
     assert_eq!(parsed["categoria"], "unidade");
     assert_eq!(parsed["unidade"], "AGC Galante");
-    assert_eq!(parsed.as_object().unwrap().len(), 12);
+    assert_eq!(parsed.as_object().unwrap().len(), 13);
     assert_eq!(cli("cep", &["--prefix", digits]).1.trim(), json);
     assert_eq!(
         cep::format_row_fields(

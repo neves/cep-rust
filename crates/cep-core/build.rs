@@ -41,7 +41,7 @@ fn main() {
     bytes[64..68].fill(0);
     assert_eq!(crc32fast::hash(&bytes), checksum, "invalid CEPB checksum");
     let field = |i: usize| u32::from_le_bytes(bytes[i..i + 4].try_into().unwrap());
-    assert_eq!(field(4), 3, "unsupported CEPB version");
+    assert_eq!(field(4), 4, "unsupported CEPB version");
     assert!(field(8) > 0, "empty CEPB archive");
     assert_eq!(field(16), 68, "invalid CEPB header size");
     for pos in (16..60).step_by(4) {

@@ -8,7 +8,7 @@ Workspace Rust (`edition = 2021`, dependência única de runtime: `zstd`) com ba
 
 ## Campos e compatibilidade
 
-O CEPB v3 exige atualizar juntos o leitor e a base. A CLI e a API HTTP retornam `cep`, `municipio`, `uf`, `codigoIbge`, `ddd`, `logradouro`, `bairro`, `localidade`, `tipoLogradouro`, `complemento`, `categoria` e `unidade`. CSV e TSV seguem essa ordem e têm 12 colunas. Campos ausentes aparecem como `null` no JSON e vazios nos formatos tabulares. As coordenadas ficam de fora.
+O CEPB v4 exige atualizar juntos o leitor e a base. A CLI e a API HTTP retornam `cep`, `municipio`, `uf`, `codigoIbge`, `ddd`, `logradouro`, `bairro`, `localidade`, `tipoLogradouro`, `complemento`, `categoria`, `unidade` e `siafi`. CSV e TSV seguem essa ordem e têm 13 colunas. O código municipal `siafi` é um inteiro sem preenchimento à esquerda, também disponível em `cidades` e em `stats.cepsByCity`. Campos ausentes aparecem como `null` no JSON e vazios nos formatos tabulares. As coordenadas ficam de fora.
 
 ## Uso via CLI
 

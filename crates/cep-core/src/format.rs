@@ -62,6 +62,9 @@ fn render(
 ) -> String {
     let ibge = city.map(|(_, _, c)| c.ibge.to_string());
     let ddd = city.map(|(_, _, c)| c.ddd.to_string());
+    let siafi = city
+        .and_then(|(_, _, c)| c.siafi)
+        .map(|code| code.to_string());
     let fields = [
         ("cep", Some(digits)),
         ("municipio", city.map(|(name, _, _)| name)),
@@ -75,6 +78,7 @@ fn render(
         ("complemento", details.complemento.as_deref()),
         ("categoria", details.categoria),
         ("unidade", details.unidade.as_deref()),
+        ("siafi", siafi.as_deref()),
     ];
     let mut out = String::with_capacity(256);
     let json = matches!(fmt, OutputFormat::Json | OutputFormat::Pretty);
@@ -96,7 +100,7 @@ fn render(
             }
             match value {
                 None => out.push_str("null"),
-                Some(v) if matches!(key, "codigoIbge" | "ddd") => out.push_str(v),
+                Some(v) if matches!(key, "codigoIbge" | "ddd" | "siafi") => out.push_str(v),
                 Some(v) => out.push_str(&quote(v)),
             }
         } else if fmt == OutputFormat::Csv {

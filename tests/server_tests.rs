@@ -238,6 +238,7 @@ fn check_single_lookups(addr: std::net::SocketAddr) {
     assert!(body.contains("\"Praça da Sé\""));
     let value: serde_json::Value = serde_json::from_str(&body).unwrap();
     assert_eq!(value["tipoLogradouro"], "Praça");
+    assert_eq!(value["siafi"], 7107);
     assert_eq!(value["complemento"], "lado par");
 
     let (st, body) = http_req(
