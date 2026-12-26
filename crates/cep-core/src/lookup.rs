@@ -3,7 +3,7 @@ use crate::data::{CITIES, NAMES, NAMES_INDEX};
 use crate::rows::{bucket_count, decode_bucket, RowDecoder};
 
 pub const BUCKET_SIZE: usize = 100_000;
-const NAME_CHUNK_SIZE: usize = 16_384;
+const NAME_CHUNK_SIZE: usize = 8_192;
 
 #[derive(Debug)]
 pub struct City {
@@ -49,17 +49,29 @@ pub(crate) fn decode_name(
     let start = u32at(index, base + chunk * 4);
     let end = u32at(index, base + (chunk + 1) * 4);
     let raw = zstd::stream::decode_all(&data[start..end]).expect("valid zstd name chunk");
-    let mut p = 0;
-    let _n = varint(&raw, &mut p);
     let mut prev = Vec::new();
-    for _ in 0..=local {
-        let common = varint(&raw, &mut p);
-        let len = varint(&raw, &mut p);
+    for (common, suffix) in entries(&raw).take(local + 1) {
         prev.truncate(common);
-        prev.extend_from_slice(&raw[p..p + len]);
-        p += len;
+        prev.extend_from_slice(suffix);
     }
     String::from_utf8(prev).expect("valid UTF-8 name")
+}
+
+// Prefix lengths are ULEB128 values. Suffixes may start inside a UTF-8 character.
+pub(crate) fn entries(raw: &[u8]) -> impl Iterator<Item = (usize, &[u8])> {
+    let mut p = 0;
+    let count = varint(raw, &mut p);
+    let mut start = p;
+    for _ in 0..count {
+        varint(raw, &mut start);
+    }
+    let mut suffixes = raw[start..].split(|&byte| byte == 0);
+    (0..count).map(move |_| {
+        (
+            varint(raw, &mut p),
+            suffixes.next().expect("missing suffix"),
+        )
+    })
 }
 
 /// Decode the embedded city dictionary.

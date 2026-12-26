@@ -13,7 +13,16 @@ const fn section(index: usize) -> &'static [u8] {
 }
 
 pub const CEP_COUNT: usize = field(8);
-pub static BITMAP: &[u8] = section(0);
+/// One shared allocation, initialized on the first operation that needs CEP numbers.
+pub static BITMAP: std::sync::LazyLock<Box<[u8]>> = std::sync::LazyLock::new(|| {
+    let frame = section(0);
+    let size = zstd::zstd_safe::get_frame_content_size(frame)
+        .expect("valid bitmap header")
+        .expect("bitmap frame declares its size");
+    zstd::bulk::decompress(frame, usize::try_from(size).expect("bitmap fits memory"))
+        .expect("valid zstd bitmap")
+        .into_boxed_slice()
+});
 pub static CITIES: &[u8] = section(1);
 pub static NAMES_INDEX: &[u8] = section(2);
 pub static NAMES: &[u8] = section(3);

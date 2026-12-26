@@ -25,6 +25,12 @@ fn measure(label: &str, sample: &[(usize, String)], mut query: impl FnMut(usize,
 }
 
 fn main() {
+    let start = Instant::now();
+    assert!(cep_exists(black_box(1_001_001)));
+    println!("first_exists_ns={}", start.elapsed().as_nanos());
+    if std::env::args().any(|a| a == "--cold-only") {
+        return;
+    }
     let mut seed = 1977_u64;
     let mut sample = Vec::new();
     while sample.len() < 4000 {
@@ -36,6 +42,9 @@ fn main() {
     }
     let (dict, cities) = load_cities();
     let mut cache = None;
+    measure("exists", &sample, |n, _| {
+        black_box(cep_exists(n));
+    });
     measure("row", &sample, |n, _| {
         black_box(lookup_row(n, &mut cache).unwrap());
     });

@@ -22,7 +22,7 @@ fn city_dictionary_is_complete() {
 
 #[test]
 fn name_indexes_cover_valid_front_coded_strings() {
-    check_names(NAMES_INDEX, NAMES, 2, 16_384);
+    check_names(NAMES_INDEX, NAMES, 2, 8_192);
     check_names(COMPLEMENT_INDEX, COMPLEMENTS, 1, 256);
 }
 
@@ -43,14 +43,17 @@ fn check_names(index: &[u8], data: &[u8], tables: usize, size: usize) {
             let mut pos = 0;
             let entries = varint(&raw, &mut pos);
             assert_eq!(entries, (count - chunk * size).min(size));
+            let prefixes: Vec<_> = (0..entries).map(|_| varint(&raw, &mut pos)).collect();
             let mut name = Vec::new();
-            for _ in 0..entries {
-                let common = varint(&raw, &mut pos);
-                let len = varint(&raw, &mut pos);
+            for common in prefixes {
+                let len = raw[pos..]
+                    .iter()
+                    .position(|&byte| byte == 0)
+                    .expect("NUL terminator");
                 assert!(common <= name.len());
                 name.truncate(common);
                 name.extend_from_slice(&raw[pos..pos + len]);
-                pos += len;
+                pos += len + 1;
                 std::str::from_utf8(&name).expect("invalid UTF-8 in name");
             }
             assert_eq!(pos, raw.len());
@@ -68,7 +71,7 @@ fn rows_are_ordered_in_bounds_and_present_in_bitmap() {
     let buckets = 100_000_000 / BUCKET_SIZE;
     assert_eq!(
         ROW_INDEX.len(),
-        8004 + 4 * u32at(cep_core::BITMAP, 16).div_ceil(128)
+        8004 + 4 * u32at(&cep_core::BITMAP, 16).div_ceil(128)
     );
     assert_eq!(u32at(ROW_INDEX, 0), 0);
     assert_eq!(u32at(ROW_INDEX, buckets * 4), ROWS.len());
@@ -144,24 +147,24 @@ fn rows_are_ordered_in_bounds_and_present_in_bitmap() {
 // independently so that stray bits cannot introduce additional CEPs.
 fn bitmap_count() -> usize {
     use cep_core::{u64at, BITMAP};
-    let top = u32at(BITMAP, 0);
-    let middle = u32at(BITMAP, 4);
-    let leaves = u32at(BITMAP, 16);
+    let top = u32at(&BITMAP, 0);
+    let middle = u32at(&BITMAP, 4);
+    let leaves = u32at(&BITMAP, 16);
     assert_eq!(top, 100_000_000_usize.div_ceil(32_768));
     let mut rank = 20;
-    let mut words = rank + (u32at(BITMAP, 8) + u32at(BITMAP, 12)) * 4;
+    let mut words = rank + (u32at(&BITMAP, 8) + u32at(&BITMAP, 12)) * 4;
     for (len, checkpoints, expected) in [
-        (top, u32at(BITMAP, 8), middle),
-        (middle, u32at(BITMAP, 12), leaves),
+        (top, u32at(&BITMAP, 8), middle),
+        (middle, u32at(&BITMAP, 12), leaves),
     ] {
         assert_eq!(checkpoints, len.div_ceil(16));
         let mut bits = 0;
         for i in 0..len {
             if i % 16 == 0 {
-                assert_eq!(u32at(BITMAP, rank), bits);
+                assert_eq!(u32at(&BITMAP, rank), bits);
                 rank += 4;
             }
-            bits += u64at(BITMAP, words).count_ones() as usize;
+            bits += u64at(&BITMAP, words).count_ones() as usize;
             words += 8;
         }
         assert_eq!(bits, expected);

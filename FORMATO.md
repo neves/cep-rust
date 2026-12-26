@@ -13,17 +13,17 @@ Cada CEP identifica um município e, quando disponíveis, um logradouro e um bai
 - O gerador usa Zstandard nível 19, sem dicionário externo. Cada bloco comprimido é um quadro independente. O leitor pode descomprimir apenas o intervalo selecionado. Para reproduzir os bytes exatos, usar a mesma implementação e configuração do gerador.
 - Os IDs começam em 1 e correspondem à posição na ordem de cada dicionário. Podem mudar entre versões.
 
-## Cabeçalho CEPB v4
+## Cabeçalho CEPB v5
 
 Os primeiros 68 bytes descrevem o arquivo completo. Os nomes das seções abaixo são rótulos para a documentação. Nenhuma delas precisa ser extraída para disco.
 
 | Byte | Tipo | Conteúdo |
 |---:|---|---|
 | 0 | 4 bytes | Assinatura ASCII `CEPB` |
-| 4 | u32 | Versão 4 |
+| 4 | u32 | Versão 5 |
 | 8 | u32 | Quantidade de CEPs |
 | 12 | u32 | Modificação do SQLite de origem em segundos Unix |
-| 16 | u32 | Início de `bitmap.bin`, sempre 68 |
+| 16 | u32 | Início de `bitmap.zst`, sempre 68 |
 | 20 | u32 | Início de `cities.zst` |
 | 24 | u32 | Início de `names.idx` |
 | 28 | u32 | Início de `names.zst` |
@@ -63,7 +63,7 @@ Ordenar as tuplas distintas por nome, UF, código IBGE e DDD, nessa ordem. O ID 
 
 ### Nomes em `names.idx` e `names.zst`
 
-Os logradouros vêm antes dos bairros. Cada conjunto tem sua própria numeração e ordenação. Dividir cada sequência ordenada em blocos de até 16.384 nomes, preenchendo todos os blocos exceto, possivelmente, o último.
+Os logradouros vêm antes dos bairros. Cada conjunto tem sua própria numeração e ordenação. Dividir cada sequência ordenada em blocos de até 8.192 nomes, preenchendo todos os blocos exceto, possivelmente, o último.
 
 | Posição em `names.idx` | Tipo | Conteúdo |
 |---:|---|---|
@@ -82,13 +82,13 @@ Cada bloco de `names.zst` usa **front coding**. Começar com uma sequência de b
 V       quantidade de nomes no bloco
 repetir para cada nome
   V     comprimento P do maior prefixo comum com o anterior
-  V     comprimento S do sufixo
-  u8[S] sufixo
+repetir para cada nome, na mesma ordem
+  u8[]  bytes do sufixo seguidos por um byte zero
 ```
 
-Concatenar os primeiros P bytes do nome anterior com o sufixo e guardar o resultado como novo anterior. O primeiro P é zero. Por exemplo, após `Rua das Flores`, gravar `Rua das Palmeiras` como P = 8, S = 9 e `Palmeiras`. O corte pode ocorrer dentro de um caractere multibyte. Decodificar UTF-8 apenas após reconstruir o nome inteiro.
+Ler todos os comprimentos antes dos sufixos. O terminador NUL é obrigatório mesmo para sufixos vazios. O exportador rejeita NUL nos nomes de logradouros, bairros e complementos. Concatenar os primeiros P bytes do nome anterior com o sufixo e guardar o resultado como novo anterior. O primeiro P é zero. Por exemplo, após `Rua das Flores`, gravar `Rua das Palmeiras` como P = 8 e o sufixo `Palmeiras` seguido por zero. O corte pode ocorrer dentro de um caractere multibyte. Decodificar UTF-8 apenas após reconstruir o nome inteiro.
 
-Para um ID positivo, usar o vetor do respectivo dicionário. O bloco é `floor((id - 1) / 16384)` e a posição local é `(id - 1) % 16384`. Reconstruir desde o primeiro nome do bloco até a posição desejada.
+Para um ID positivo, usar o vetor do respectivo dicionário. O bloco é `floor((id - 1) / 8192)` e a posição local é `(id - 1) % 8192`. Reconstruir desde o primeiro nome do bloco até a posição desejada.
 
 ### Registros em `rows.idx` e `rows.zst`
 
@@ -143,9 +143,9 @@ Após o delta, ler uma máscara u8 de 1 a 31. Consumir apenas os campos ativos n
 
 Um registro sem entrada esparsa usa todos os valores padrão. Uma exceção com ID zero anula o valor inferido. A consulta de existência e a leitura dos três IDs originais dispensam as seções adicionais.
 
-## Índice de existência em `bitmap.bin`
+## Índice de existência em `bitmap.zst`
 
-Esta seção sem compressão define a sequência de CEPs de todas as faixas. Permite verificar a existência exata sem descomprimir registros.
+Um único quadro Zstd com tamanho descomprimido declarado contém o bitmap de todas as faixas. O primeiro acesso descomprime o quadro em uma alocação compartilhada pelo processo via `LazyLock`. A consulta de existência dispensa os blocos de registros. As posições internas abaixo referem-se aos bytes descomprimidos.
 
 O cabeçalho tem cinco contagens `u32` nesta ordem — `nL0, nL1, nR0, nR1, nL2`. Após os 20 bytes do cabeçalho, os vetores aparecem **na ordem da tabela**.
 
@@ -213,3 +213,23 @@ Para reproduzir, execute `mise exec -- cargo run --locked --release --example be
 | v2 final, segunda execução | 235,0 | 912,8 | 3,394 | 4,626 | 14.168 |
 
 As duas execuções da v2 final ocorreram antes e depois do controle final da v1. As latências da v2 ficaram dentro da variação observada na v1. O executável com HTTP passou de 10.359.352 para 11.092.576 bytes, incluindo o arquivo embutido. Os valores variam com a máquina, a carga, a base e o compilador.
+
+## Comparação da v4 com a v5
+
+Na base de 1.623.192 CEPs, o arquivo passou de 9.418.273 para 8.260.441 bytes. O bitmap passou de 1.210.137 para 504.192 bytes no arquivo. O processo mantém 1.210.137 bytes descomprimidos após o primeiro uso. O executável release com HTTP passou de 10.109.456 para 8.954.056 bytes. A comparação independente dos dicionários verificou os mesmos 694.908 logradouros, 43.729 bairros e 54.470 complementos por ID.
+
+Os resultados abaixo são médias das medianas e dos p95 de duas rodadas locais em ordem v4, v5, v5, v4. Para a primeira verificação de existência, foram 30 processos novos por versão, alternados. O tempo inclui a inicialização do bitmap e exclui a criação do processo.
+
+| Consulta | v4 p50 | v5 p50 | v4 p95 | v5 p95 |
+|---|---:|---:|---:|---:|
+| Primeira existência (ms) | 0,015 | 7,858 | 0,019 | 8,992 |
+| Existência após inicialização (ns) | 447 | 474 | 897 | 929 |
+| IDs do registro (µs) | 89,07 | 88,66 | 330,63 | 325,99 |
+| JSON na biblioteca (ms) | 3,143 | 1,707 | 4,060 | 2,258 |
+| Prefixo HTTP (ms) | 14,38 | 8,12 | 24,99 | 12,15 |
+| CEP HTTP com quatro clientes (ms) | 7,90 | 4,15 | 15,67 | 8,22 |
+| Busca textual HTTP isolada (ms) | 534,39 | 527,37 | 551,57 | 542,28 |
+
+A vazão média com quatro clientes passou de 494,9 para 919,2 requisições/s. A busca textual no comparativo geral teve medianas de 533,6 e 888,7 ms na v4 e 526,2 e 531,5 ms na v5. A tabela usa a repetição apenas da busca em ordem inversa devido à dispersão da v4. A diferença na busca isolada é pequena. O pico residente médio do processo de teste foi de 13.306 KiB na v4 e 12.940 KiB na v5. Essa medida inclui páginas do executável.
+
+Para reproduzir, compile o mesmo [exemplo](examples/bench_lookup.rs) nas duas árvores, usando a revisão 5679f45 como base da v4 e copiando o exemplo atualizado para ela. Use `mise exec -- cargo build --release --locked --bin cep --example bench_lookup`. Execute `target/release/examples/bench_lookup --cold-only` para a primeira existência e remova a opção para medir 12.000 consultas por etapa sobre a mesma amostra de 4.000 CEPs. Para HTTP, execute `mise exec -- bun scripts/bench_queries.ts /caminho/cep-v4 target/release/cep`. O script compara os corpos das respostas e mede por rodada 80 prefixos, 20 buscas e 4.096 consultas concorrentes. Para isolar a busca, selecione apenas o caso `search` no script e inverta os caminhos.

@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use crate::codec::{text, u32at, varint};
+use crate::codec::{text, u32at};
 use crate::data::{NAMES, NAMES_INDEX};
 use crate::format::{BatchNames, OutputFormat};
 use crate::lookup::City;
@@ -38,15 +38,10 @@ fn find_matching_name_ids(query_folded: &str, hood: bool) -> HashSet<usize> {
         let start = u32at(NAMES_INDEX, base + ch * 4);
         let end = u32at(NAMES_INDEX, base + (ch + 1) * 4);
         let raw = zstd::stream::decode_all(&NAMES[start..end]).expect("valid zstd name chunk");
-        let mut p = 0;
-        let n = varint(&raw, &mut p);
         let mut prev = Vec::new();
-        for _ in 0..n {
-            let common = varint(&raw, &mut p);
-            let len = varint(&raw, &mut p);
+        for (common, suffix) in crate::lookup::entries(&raw) {
             prev.truncate(common);
-            prev.extend_from_slice(&raw[p..p + len]);
-            p += len;
+            prev.extend_from_slice(suffix);
             let name = std::str::from_utf8(&prev).expect("valid UTF-8 name");
             if fold_ascii(name).contains(query_folded) {
                 matched.insert(id);
